@@ -1,0 +1,206 @@
+# ServoScope 元数据驱动参数表
+# 后续适配实机固件时，只需保持 param_id 与下位机一致即可，无需修改 UI 代码。
+# 支持类型: float32, int32, uint32
+
+telemetry_channels:
+  - {index: 0, name: "Iq_ref",  unit: "A",     color: "#FF6B6B", visible: true}
+  - {index: 1, name: "Iq_fb",   unit: "A",     color: "#4ECDC4", visible: true}
+  - {index: 2, name: "Id_fb",   unit: "A",     color: "#95A5A6", visible: false}
+  - {index: 3, name: "Vel_ref", unit: "rad/s", color: "#FFD166", visible: true}
+  - {index: 4, name: "Vel_fb",  unit: "rad/s", color: "#06D6A0", visible: true}
+  - {index: 5, name: "Pos_ref", unit: "rad",   color: "#A78BFA", visible: false}
+  - {index: 6, name: "Pos_fb",  unit: "rad",   color: "#38BDF8", visible: false}
+  - {index: 7, name: "Vbus",    unit: "V",     color: "#FB923C", visible: false}
+
+parameters:
+  # --- 电机本体参数 ---
+  - id: 1
+    group: "Motor"
+    name: "pole_pairs"
+    label: "极对数 (Pole Pairs)"
+    type: "uint32"
+    default: 7
+    min: 1
+    max: 64
+    unit: "pp"
+    writable: true
+
+  - id: 2
+    group: "Motor"
+    name: "phase_resistance"
+    label: "相电阻 Rs"
+    type: "float32"
+    default: 0.35
+    min: 0.001
+    max: 100.0
+    unit: "Ohm"
+    writable: true
+
+  - id: 3
+    group: "Motor"
+    name: "phase_inductance"
+    label: "相电感 Ls"
+    type: "float32"
+    default: 0.00025
+    min: 0.000001
+    max: 0.5
+    unit: "H"
+    writable: true
+
+  - id: 4
+    group: "Motor"
+    name: "torque_constant"
+    label: "力矩常数 Kt"
+    type: "float32"
+    default: 0.085
+    min: 0.001
+    max: 10.0
+    unit: "Nm/A"
+    writable: true
+
+  # --- 电流环 (Id/Iq) ---
+  - id: 10
+    group: "CurrentLoop"
+    name: "curr_kp"
+    label: "电流环 Kp"
+    type: "float32"
+    default: 0.80
+    min: 0.0
+    max: 200.0
+    unit: "V/A"
+    writable: true
+
+  - id: 11
+    group: "CurrentLoop"
+    name: "curr_ki"
+    label: "电流环 Ki"
+    type: "float32"
+    default: 120.0
+    min: 0.0
+    max: 50000.0
+    unit: "V/(A*s)"
+    writable: true
+
+  - id: 12
+    group: "CurrentLoop"
+    name: "curr_limit"
+    label: "母线/相电流限幅"
+    type: "float32"
+    default: 15.0
+    min: 0.1
+    max: 100.0
+    unit: "A"
+    writable: true
+
+  # --- 速度环 ---
+  - id: 20
+    group: "VelocityLoop"
+    name: "vel_kp"
+    label: "速度环 Kp"
+    type: "float32"
+    default: 0.12
+    min: 0.0
+    max: 100.0
+    unit: "A/(rad/s)"
+    writable: true
+
+  - id: 21
+    group: "VelocityLoop"
+    name: "vel_ki"
+    label: "速度环 Ki"
+    type: "float32"
+    default: 2.5
+    min: 0.0
+    max: 1000.0
+    unit: "A/rad"
+    writable: true
+
+  - id: 22
+    group: "VelocityLoop"
+    name: "vel_lpf_hz"
+    label: "速度观测低通截止频率"
+    type: "float32"
+    default: 120.0
+    min: 5.0
+    max: 2000.0
+    unit: "Hz"
+    writable: true
+
+  - id: 23
+    group: "VelocityLoop"
+    name: "vel_limit"
+    label: "最大转速限幅"
+    type: "float32"
+    default: 120.0
+    min: 1.0
+    max: 2000.0
+    unit: "rad/s"
+    writable: true
+
+  # --- 位置环与轨迹 ---
+  - id: 30
+    group: "PositionLoop"
+    name: "pos_kp"
+    label: "位置环 Kp"
+    type: "float32"
+    default: 18.0
+    min: 0.0
+    max: 500.0
+    unit: "1/s"
+    writable: true
+
+  - id: 31
+    group: "PositionLoop"
+    name: "pos_kd"
+    label: "位置环 Kd"
+    type: "float32"
+    default: 0.15
+    min: 0.0
+    max: 50.0
+    unit: "-"
+    writable: true
+
+  - id: 32
+    group: "PositionLoop"
+    name: "traj_accel"
+    label: "轨迹最大加速度"
+    type: "float32"
+    default: 200.0
+    min: 1.0
+    max: 10000.0
+    unit: "rad/s^2"
+    writable: true
+
+  # --- 保护阈值 ---
+  - id: 40
+    group: "Protection"
+    name: "vbus_over"
+    label: "过压保护阈值"
+    type: "float32"
+    default: 30.0
+    min: 10.0
+    max: 100.0
+    unit: "V"
+    writable: true
+
+  - id: 41
+    group: "Protection"
+    name: "vbus_under"
+    label: "欠压保护阈值"
+    type: "float32"
+    default: 10.0
+    min: 5.0
+    max: 60.0
+    unit: "V"
+    writable: true
+
+  - id: 42
+    group: "Protection"
+    name: "temp_limit"
+    label: "过温保护阈值"
+    type: "float32"
+    default: 85.0
+    min: 40.0
+    max: 130.0
+    unit: "degC"
+    writable: true

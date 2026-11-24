@@ -1,0 +1,25 @@
+{
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": false,
+  "cmake.configureOnEdit": false,
+  "cmake.showOptionsMovedNotification": false,
+  "cmake.sourceDirectory": "${workspaceFolder}",
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "clangd.path": "/usr/bin/clangd",
+  "clangd.arguments": [
+    "--query-driver=/usr/bin/arm-none-eabi-*",
+    "--background-index",
+    "--clang-tidy",
+    "--completion-style=detailed",
+    "--header-insertion=never",
+    "--function-arg-placeholders=false"
+  ],
+  "editor.semanticHighlighting.enabled": true,
+  "editor.inlayHints.enabled": "on",
+  "editor.inlayHints.padding": true,
+  "editor.inlayHints.maximumLength": 0,
+  "search.exclude": {
+    "**/build/**": true,
+    "**/archive/**": true
+  }
+}

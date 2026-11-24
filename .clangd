@@ -1,0 +1,42 @@
+CompileFlags:
+  CompilationDatabase: build/Debug
+  Remove:
+    - -fdata-sections
+    - -ffunction-sections
+    - -fstack-usage
+  Add:
+    - -Wno-unknown-attributes
+    - -Wno-ignored-attributes
+    # Ubuntu 的交叉编译器使用 newlib，兼容未启用驱动查询的 clangd 客户端。
+    - -isystem
+    - /usr/include/newlib
+
+Diagnostics:
+  UnusedIncludes: Strict
+  MissingIncludes: None
+  # CMSIS 使用固定整数地址构造内存映射外设指针。
+  Suppress:
+    - performance-no-int-to-ptr
+  ClangTidy:
+    Add:
+      - bugprone-*
+      - clang-analyzer-*
+      - misc-*
+      - readability-braces-around-statements
+    Remove:
+      - readability-magic-numbers
+
+InlayHints:
+  Enabled: Yes
+  ParameterNames: Yes
+  DeducedTypes: Yes
+  Designators: Yes
+  TypeNameLimit: 0
+
+---
+If:
+  PathMatch: third_party/.*|platform/gd32f503/generated/.*|archive/.*
+Diagnostics:
+  Suppress: "*"
+  ClangTidy:
+    Remove: "*"

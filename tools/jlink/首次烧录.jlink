@@ -1,0 +1,9 @@
+device GD32F503CEO7
+si SWD
+speed 4000
+connect
+r
+loadfile build/Debug/O30i_GD32F503_Full.hex
+r
+g
+q

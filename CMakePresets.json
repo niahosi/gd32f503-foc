@@ -1,0 +1,179 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "gcc-debug",
+      "displayName": "F503 调试构建",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/Debug",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/arm-none-eabi.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "MOTOR_SLOT": "0"
+      }
+    },
+    {
+      "name": "gcc-release",
+      "inherits": "gcc-debug",
+      "displayName": "F503 发布构建",
+      "binaryDir": "${sourceDir}/build/Release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "motor-1-debug",
+      "inherits": "gcc-debug",
+      "displayName": "电机1 基础ID3 Debug",
+      "binaryDir": "${sourceDir}/build/Matrix/Debug/motor-1",
+      "cacheVariables": {
+        "MOTOR_SLOT": "1"
+      }
+    },
+    {
+      "name": "motor-2-debug",
+      "inherits": "gcc-debug",
+      "displayName": "电机2 基础ID7 Debug",
+      "binaryDir": "${sourceDir}/build/Matrix/Debug/motor-2",
+      "cacheVariables": {
+        "MOTOR_SLOT": "2"
+      }
+    },
+    {
+      "name": "motor-3-debug",
+      "inherits": "gcc-debug",
+      "displayName": "电机3 基础ID11 Debug",
+      "binaryDir": "${sourceDir}/build/Matrix/Debug/motor-3",
+      "cacheVariables": {
+        "MOTOR_SLOT": "3"
+      }
+    },
+    {
+      "name": "motor-4-debug",
+      "inherits": "gcc-debug",
+      "displayName": "电机4 基础ID15 Debug",
+      "binaryDir": "${sourceDir}/build/Matrix/Debug/motor-4",
+      "cacheVariables": {
+        "MOTOR_SLOT": "4"
+      }
+    },
+    {
+      "name": "motor-5-debug",
+      "inherits": "gcc-debug",
+      "displayName": "电机5 基础ID19 Debug",
+      "binaryDir": "${sourceDir}/build/Matrix/Debug/motor-5",
+      "cacheVariables": {
+        "MOTOR_SLOT": "5"
+      }
+    },
+    {
+      "name": "motor-1",
+      "inherits": "gcc-release",
+      "displayName": "电机1 基础ID3 Release",
+      "binaryDir": "${sourceDir}/build/Matrix/Release/motor-1",
+      "cacheVariables": {
+        "MOTOR_SLOT": "1"
+      }
+    },
+    {
+      "name": "motor-2",
+      "inherits": "gcc-release",
+      "displayName": "电机2 基础ID7 Release",
+      "binaryDir": "${sourceDir}/build/Matrix/Release/motor-2",
+      "cacheVariables": {
+        "MOTOR_SLOT": "2"
+      }
+    },
+    {
+      "name": "motor-3",
+      "inherits": "gcc-release",
+      "displayName": "电机3 基础ID11 Release",
+      "binaryDir": "${sourceDir}/build/Matrix/Release/motor-3",
+      "cacheVariables": {
+        "MOTOR_SLOT": "3"
+      }
+    },
+    {
+      "name": "motor-4",
+      "inherits": "gcc-release",
+      "displayName": "电机4 基础ID15 Release",
+      "binaryDir": "${sourceDir}/build/Matrix/Release/motor-4",
+      "cacheVariables": {
+        "MOTOR_SLOT": "4"
+      }
+    },
+    {
+      "name": "motor-5",
+      "inherits": "gcc-release",
+      "displayName": "电机5 基础ID19 Release",
+      "binaryDir": "${sourceDir}/build/Matrix/Release/motor-5",
+      "cacheVariables": {
+        "MOTOR_SLOT": "5"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "gcc-debug",
+      "configurePreset": "gcc-debug"
+    },
+    {
+      "name": "gcc-release",
+      "configurePreset": "gcc-release"
+    },
+    {
+      "name": "firmware-all",
+      "configurePreset": "gcc-release",
+      "targets": [
+        "firmware_all"
+      ]
+    },
+    {
+      "name": "firmware-all-debug",
+      "configurePreset": "gcc-debug",
+      "targets": [
+        "firmware_all"
+      ]
+    },
+    {
+      "name": "motor-1-debug",
+      "configurePreset": "motor-1-debug"
+    },
+    {
+      "name": "motor-2-debug",
+      "configurePreset": "motor-2-debug"
+    },
+    {
+      "name": "motor-3-debug",
+      "configurePreset": "motor-3-debug"
+    },
+    {
+      "name": "motor-4-debug",
+      "configurePreset": "motor-4-debug"
+    },
+    {
+      "name": "motor-5-debug",
+      "configurePreset": "motor-5-debug"
+    },
+    {
+      "name": "motor-1",
+      "configurePreset": "motor-1"
+    },
+    {
+      "name": "motor-2",
+      "configurePreset": "motor-2"
+    },
+    {
+      "name": "motor-3",
+      "configurePreset": "motor-3"
+    },
+    {
+      "name": "motor-4",
+      "configurePreset": "motor-4"
+    },
+    {
+      "name": "motor-5",
+      "configurePreset": "motor-5"
+    }
+  ]
+}

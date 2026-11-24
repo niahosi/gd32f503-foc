@@ -1,0 +1,40 @@
+# CMake 构建目录与本机配置
+/build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+build.ninja
+.ninja_deps
+.ninja_log
+CMakeUserPresets.json
+
+# 固件输出与历史验证产物
+/固件输出/
+/archive/历史验证/
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.obj
+
+# Python 虚拟环境、缓存与安装元数据
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# 上位机生成的发行文件与工程压缩包
+/tools/ServoScope/build/
+/tools/ServoScope/dist/
+/tools/ServoScope/*.spec
+/tools/ServoScope_*.zip
+/tools/ServoScope_*.sha256
+
+# 调试器个人状态与系统临时文件
+*.jdebug.user
+.DS_Store
+Thumbs.db

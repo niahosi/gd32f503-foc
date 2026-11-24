@@ -1,0 +1,1968 @@
+===== FILE: config/o30i.yaml =====
+{
+  "telemetry_channels": [
+    {
+      "index": 0,
+      "name": "Iq目标（未提供）",
+      "unit": "A",
+      "color": "#FF6B6B",
+      "visible": false
+    },
+    {
+      "index": 1,
+      "name": "|Iq|反馈",
+      "unit": "A",
+      "color": "#4ECDC4",
+      "visible": false
+    },
+    {
+      "index": 2,
+      "name": "Id（未提供）",
+      "unit": "A",
+      "color": "#95A5A6",
+      "visible": false
+    },
+    {
+      "index": 3,
+      "name": "速度目标（未提供）",
+      "unit": "rad/s",
+      "color": "#FFD166",
+      "visible": false
+    },
+    {
+      "index": 4,
+      "name": "实际速度",
+      "unit": "rad/s",
+      "color": "#06D6A0",
+      "visible": false
+    },
+    {
+      "index": 5,
+      "name": "目标位置",
+      "unit": "rad",
+      "color": "#A78BFA",
+      "visible": true
+    },
+    {
+      "index": 6,
+      "name": "实际位置",
+      "unit": "rad",
+      "color": "#38BDF8",
+      "visible": true
+    },
+    {
+      "index": 7,
+      "name": "母线（未提供）",
+      "unit": "V",
+      "color": "#FB923C",
+      "visible": false
+    }
+  ],
+  "parameters": [
+    {
+      "id": 22,
+      "group": "设备",
+      "name": "device_id",
+      "label": "设备 ID",
+      "type": "uint32",
+      "default": 3,
+      "min": 0,
+      "max": 255,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 27,
+      "group": "设备",
+      "name": "version",
+      "label": "固件版本",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 65535,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 26,
+      "group": "设备",
+      "name": "hand",
+      "label": "左右手（0右1左）",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 24,
+      "group": "位置",
+      "name": "zero",
+      "label": "机械记零（写1）",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 25,
+      "group": "位置",
+      "name": "direction",
+      "label": "协议方向反转",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 32,
+      "group": "限制",
+      "name": "current_limit",
+      "label": "Iq 上限",
+      "type": "float32",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "unit": "A",
+      "writable": true
+    },
+    {
+      "id": 33,
+      "group": "限制",
+      "name": "oc_time",
+      "label": "连续过流时间",
+      "type": "uint32",
+      "default": 800,
+      "min": 0,
+      "max": 65535,
+      "unit": "ms",
+      "writable": true
+    },
+    {
+      "id": 34,
+      "group": "限制",
+      "name": "velocity_limit",
+      "label": "速度上限",
+      "type": "uint32",
+      "default": 1800,
+      "min": 0,
+      "max": 1800,
+      "unit": "rad/s",
+      "writable": true
+    },
+    {
+      "id": 41,
+      "group": "位置",
+      "name": "target",
+      "label": "目标位置",
+      "type": "int32",
+      "default": 0,
+      "min": -32768,
+      "max": 32767,
+      "unit": "rad",
+      "writable": true
+    },
+    {
+      "id": 42,
+      "group": "位置",
+      "name": "position",
+      "label": "实际位置",
+      "type": "int32",
+      "default": 0,
+      "min": -32768,
+      "max": 32767,
+      "unit": "rad",
+      "writable": false
+    },
+    {
+      "id": 43,
+      "group": "反馈",
+      "name": "iq",
+      "label": "实际 |Iq|",
+      "type": "float32",
+      "default": 0,
+      "min": 0,
+      "max": 32767,
+      "unit": "mA",
+      "writable": false
+    },
+    {
+      "id": 47,
+      "group": "反馈",
+      "name": "fault",
+      "label": "原始部分故障位",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 65535,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 64,
+      "group": "增益",
+      "name": "pos_kp",
+      "label": "位置 P",
+      "type": "float32",
+      "default": 15,
+      "min": 0,
+      "max": 327.67,
+      "unit": "1/s",
+      "writable": true
+    },
+    {
+      "id": 65,
+      "group": "增益",
+      "name": "vel_kp",
+      "label": "速度 P",
+      "type": "float32",
+      "default": 0.004,
+      "min": 0,
+      "max": 0.032767,
+      "unit": "A/(rad/s)",
+      "writable": true
+    },
+    {
+      "id": 66,
+      "group": "增益",
+      "name": "vel_ki",
+      "label": "速度 I",
+      "type": "float32",
+      "default": 0.5,
+      "min": 0,
+      "max": 3.2767,
+      "unit": "A/rad",
+      "writable": true
+    }
+  ]
+}
+
+===== FILE: src/servoscope/main.py =====
+from __future__ import annotations
+
+import sys
+import json
+from pathlib import Path
+from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtWidgets import QApplication
+
+from servoscope.ui import DARK_STYLESHEET, MainWindow
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("ServoScope")
+    app.setStyleSheet(DARK_STYLESHEET)
+
+    window = MainWindow()
+    window.show()
+    # 打包后自动验证界面和配置资源，不连接串口、不发送运动命令。
+    if "--smoke-test" in sys.argv:
+        output = Path(sys.argv[sys.argv.index("--smoke-test") + 1])
+        def finish():
+            output.parent.mkdir(parents=True, exist_ok=True)
+            window.grab().save(str(output.with_suffix(".png")))
+            output.write_text(json.dumps({
+                "protocol": window.controller.protocol.name,
+                "parameters": len(window.controller.param_manager.params),
+                "channels": len(window.controller.param_manager.channels),
+                "connected": window.controller.is_connected,
+                "mode": int(window.control_panel.current_mode()),
+                "position_only": window.control_panel.combo_mode.count() == 2,
+                "live_send": window.control_panel.chk_live_send.isChecked(),
+                "jlink_panel": window.main_tabs.count() == 2,
+                "default_device_id": window.spin_device_id.value(),
+                "jlink_path": window.programmer_panel.exe.text(),
+                "firmware_folder": window.programmer_panel.firmware.text(),
+                "broadcast_hand_default": window.control_panel.chk_hand_broadcast.isChecked(),
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            window.close()
+        QTimer.singleShot(500, finish)
+    result = app.exec()
+    # 在 QApplication 释放前销毁窗口，避免图表与新增子窗口在退出时交错析构。
+    app.removeEventFilter(window)
+    window.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+===== FILE: src/servoscope/protocol/base.py =====
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Union
+
+
+class ControlMode(IntEnum):
+    DISABLED = 0
+    OPEN_LOOP_VOLTAGE = 1
+    TORQUE_IQ = 2
+    VELOCITY = 3
+    POSITION = 4
+
+
+class MotorState(IntEnum):
+    IDLE = 0
+    CALIBRATING = 1
+    CLOSED_LOOP = 2
+    FAULT = 3
+    UNKNOWN = 4  # 原生协议不提供运行状态。
+
+
+class SystemCommand(IntEnum):
+    ESTOP_DISABLE = 0x00
+    ENABLE = 0x01
+    CALIBRATE_MOTOR_ENCODER = 0x02
+    CLEAR_FAULT = 0x03
+    SAVE_TO_FLASH = 0x04
+    TRIGGER_SCOPE_ARM = 0x05
+
+
+class TriggerEdge(IntEnum):
+    RISING = 0
+    FALLING = 1
+
+
+# Bitmask definitions for standard servo faults
+FAULT_LABELS: dict[int, str] = {
+    0x0001: "OVERVOLTAGE",
+    0x0002: "UNDERVOLTAGE",
+    0x0004: "OVERCURRENT",
+    0x0008: "OVERTEMP",
+    0x0010: "ENCODER_ERROR",
+    0x0020: "WATCHDOG_TIMEOUT",
+}
+
+
+def decode_fault_bits(fault_mask: int) -> list[str]:
+    if fault_mask == 0:
+        return []
+    labels = [name for bit, name in FAULT_LABELS.items() if fault_mask & bit]
+    unknown = fault_mask & ~sum(FAULT_LABELS.keys())
+    if unknown:
+        labels.append(f"UNKNOWN(0x{unknown:04X})")
+    return labels
+
+
+@dataclass(slots=True)
+class TelemetryFrame:
+    timestamp_s: float
+    state: MotorState
+    fault: int
+    vbus: float
+    temperature_c: float
+    channels: tuple[float, ...]
+
+
+@dataclass(slots=True)
+class ParamResponse:
+    param_id: int
+    value: float
+    is_write_ack: bool = False
+    ok: bool = True
+
+
+@dataclass(slots=True)
+class AckFrame:
+    cmd_id: int
+    status: int  # 0 = OK
+
+
+@dataclass(slots=True)
+class TriggerCaptureFrame:
+    channel_index: int
+    sample_rate_hz: float
+    samples: list[float] = field(default_factory=list)
+
+
+ProtocolEvent = Union[TelemetryFrame, ParamResponse, AckFrame, TriggerCaptureFrame]
+
+
+@dataclass
+class ProtocolStats:
+    rx_frames: int = 0
+    rx_bytes: int = 0
+    crc_errors: int = 0
+    dropped_bytes: int = 0
+    tx_frames: int = 0
+    tx_bytes: int = 0
+
+
+class BaseProtocol(ABC):
+    """Abstract protocol interface.
+
+    To adapt ServoScope to your own MCU firmware protocol later:
+      1. Subclass BaseProtocol in `src/servoscope/protocol/`.
+      2. Implement `feed(data)` to emit canonical ProtocolEvent instances.
+      3. Implement the `encode_*` methods according to your MCU frame format.
+      4. Register your class in `protocol/__init__.py`.
+    """
+
+    name: str = "base"
+
+    def __init__(self) -> None:
+        self.stats = ProtocolStats()
+
+    def reset(self) -> None:
+        """Reset internal parser state machine and stats."""
+        self.stats = ProtocolStats()
+
+    @abstractmethod
+    def feed(self, data: bytes) -> list[ProtocolEvent]:
+        """Feed raw incoming byte stream and return all complete decoded events."""
+
+    @abstractmethod
+    def encode_control_target(self, mode: ControlMode, target: float) -> bytes:
+        """Encode control mode & target setpoint command."""
+
+    @abstractmethod
+    def encode_system_command(self, cmd: SystemCommand, arg: int = 0) -> bytes:
+        """Encode system command (E-STOP, enable, calibrate, clear fault, save flash)."""
+
+    @abstractmethod
+    def encode_param_read(self, param_id: int) -> bytes:
+        """Encode parameter read request."""
+
+    @abstractmethod
+    def encode_param_write(self, param_id: int, value: float) -> bytes:
+        """Encode parameter write request."""
+
+    @abstractmethod
+    def encode_trigger_arm(
+        self,
+        channel_index: int,
+        edge: TriggerEdge,
+        threshold: float,
+        sample_count: int = 512,
+    ) -> bytes:
+        """Encode high-speed single-shot trigger scope arm command."""
+
+===== FILE: src/servoscope/protocol/g491.py =====
+from __future__ import annotations
+
+import math
+import struct
+import time
+
+from .base import (
+    AckFrame, BaseProtocol, ControlMode, MotorState, ParamResponse,
+    SystemCommand, TelemetryFrame, TriggerEdge,
+)
+
+
+class G491Protocol(BaseProtocol):
+    """G491 与当前 F503 的原生寄存器协议；不虚构固件未提供的数据。"""
+
+    name = "O30i G491 / F503（原生串口）"
+    # 地址对应固件 Register；数值除以比例后才是界面物理单位。
+    scales = {0x20: 1000, 0x40: 100, 0x41: 1_000_000, 0x42: 10_000}
+    writable = {0x18, 0x19, 0x1A, 0x20, 0x21, 0x22, 0x29, 0x40, 0x41, 0x42}
+    readable = writable | {0x16, 0x1B, 0x2A, 0x2B, 0x2F}
+
+    def __init__(self, device_id: int = 3) -> None:
+        super().__init__()
+        self.device_id = device_id
+        self._buf = bytearray()
+        self._origin = time.perf_counter()
+        self._resume_current_ma: int | None = None
+        self.reply_keys: list[tuple[int, int | None]] = []
+
+    def reset(self) -> None:
+        super().reset()
+        self._buf.clear()
+        self._origin = time.perf_counter()
+        self._resume_current_ma = None
+        self.reply_keys.clear()
+
+    def packet(self, cmd: int, data: bytes = b"", device_id: int | None = None) -> bytes:
+        body = bytes((len(data) + 1, self.device_id if device_id is None else device_id, cmd)) + data
+        frame = b"\x55\xaa" + body + bytes((sum(body) & 255,))
+        self.stats.tx_frames += 1
+        self.stats.tx_bytes += len(frame)
+        return frame
+
+    def encode_hand(self, hand: int, broadcast: bool = False) -> bytes:
+        if hand not in (0, 1):
+            raise ValueError("左右手只能设为 0 右手、1 左手")
+        return self.packet(0x32, struct.pack("<HH", 0x1A, hand),
+                           0xFF if broadcast else self.device_id)
+
+    @staticmethod
+    def is_broadcast_hand(frame: bytes) -> bool:
+        return (len(frame) == 10 and frame[2:7] == bytes.fromhex("05 FF 32 1A 00")
+                and frame[7] in (0, 1) and frame[8] == 0)
+
+    def encode_status(self) -> bytes:
+        return self.packet(0x30)
+
+    def encode_control_target(self, mode: ControlMode, target: float) -> bytes:
+        if mode == ControlMode.DISABLED:
+            return self.encode_system_command(SystemCommand.ESTOP_DISABLE)
+        if mode != ControlMode.POSITION:
+            raise ValueError("当前固件串口仅接通位置控制；速度、电流和电压模式请使用 Ozone。")
+        if not math.isfinite(target) or not -32768 <= target <= 32767 or target != round(target):
+            raise ValueError("原生位置目标必须为 -32768～32767 的整数电机轴 rad。")
+        return self.encode_param_write(0x29, target)
+
+    def encode_system_command(self, cmd: SystemCommand, arg: int = 0) -> bytes:
+        if cmd == SystemCommand.ESTOP_DISABLE:
+            return self.encode_param_write(0x20, 0)
+        if cmd == SystemCommand.ENABLE:
+            if self._resume_current_ma is None:
+                raise ValueError("尚未读取到有效运行限流；请先读取参数并显式设置非零电流上限。")
+            return self.encode_param_write(0x20, self._resume_current_ma / 1000)
+        if cmd == SystemCommand.SAVE_TO_FLASH:
+            return self.packet(0x32, struct.pack("<Hh", 0x43, 1))
+        raise ValueError("当前原生协议没有该命令；清故障请在 Ozone 停机后设置 clear_errors。")
+
+    def encode_param_read(self, param_id: int) -> bytes:
+        if param_id not in self.readable:
+            raise ValueError(f"固件未适配寄存器 0x{param_id:02X}")
+        return self.packet(0x31, struct.pack("<HB", param_id, 1))
+
+    def encode_param_write(self, param_id: int, value: float) -> bytes:
+        if param_id not in self.writable or not math.isfinite(value):
+            raise ValueError("寄存器不可写或数值非法")
+        scale = self.scales.get(param_id, 1)
+        raw = round(value * scale)
+        if abs(value * scale - raw) > 1e-6:
+            raise ValueError(f"该参数的分辨率为 {1 / scale:g}")
+        if param_id == 0x29:
+            valid = -32768 <= raw <= 32767
+        elif param_id == 0x20:
+            valid = 0 <= raw <= 1000
+        elif param_id == 0x22:
+            valid = 0 <= raw <= 1800
+        elif param_id in (0x18, 0x19, 0x1A):
+            valid = raw in (0, 1)
+        elif param_id in (0x40, 0x41, 0x42):
+            valid = 0 <= raw <= 32767
+        else:
+            valid = 0 <= raw <= 65535
+        if not valid:
+            raise ValueError("参数超出当前固件范围")
+        return self.packet(0x32, struct.pack("<HH", param_id, raw & 0xFFFF))
+
+    def encode_trigger_arm(self, channel_index: int, edge: TriggerEdge,
+                           threshold: float, sample_count: int = 512) -> bytes:
+        raise ValueError("当前固件没有串口高速录波接口。")
+
+    @staticmethod
+    def request_key(frame: bytes) -> tuple[int, int | None]:
+        cmd = frame[4]
+        return cmd, None if cmd == 0x30 else struct.unpack_from("<H", frame, 5)[0]
+
+    def feed(self, data: bytes) -> list:
+        self.stats.rx_bytes += len(data)
+        self._buf.extend(data)
+        self.reply_keys.clear()
+        events = []
+        while self._buf:
+            index = self._buf.find(b"\xaa\x55")
+            if index < 0:
+                keep = 1 if self._buf[-1] == 0xAA else 0
+                self.stats.dropped_bytes += len(self._buf) - keep
+                self._buf[:] = self._buf[-1:] if keep else b""
+                break
+            if index:
+                self.stats.dropped_bytes += index
+                del self._buf[:index]
+            if len(self._buf) < 5:
+                break
+            length, device, cmd = self._buf[2:5]
+            valid_length = (cmd in (0x30, 0x32) and length == 15) or (
+                cmd == 0x31 and 5 <= length <= 69 and length % 2 == 1)
+            if not valid_length:
+                self.stats.dropped_bytes += 1
+                del self._buf[0]
+                continue
+            total = length + 5
+            if len(self._buf) < total:
+                break
+            frame = bytes(self._buf[:total])
+            if sum(frame[2:-1]) & 255 != frame[-1]:
+                self.stats.crc_errors += 1
+                del self._buf[0]
+                continue
+            del self._buf[:total]
+            if device != self.device_id:
+                self.stats.dropped_bytes += total
+                continue
+            self.stats.rx_frames += 1
+            address = None if cmd == 0x30 else struct.unpack_from("<H", frame, 5)[0]
+            self.reply_keys.append((cmd, address))
+            if cmd == 0x31:
+                for offset in range(7, total - 1, 2):
+                    raw = struct.unpack_from("<H", frame, offset)[0]
+                    pid = address + (offset - 7) // 2
+                    if pid in (0x29, 0x2A) and raw >= 32768:
+                        raw -= 65536
+                    if pid == 0x20 and raw > 0:
+                        self._resume_current_ma = raw
+                    events.append(ParamResponse(pid, raw / self.scales.get(pid, 1)))
+                continue
+            # 状态帧只有位置、|Iq|、速度 rpm、兼容温度和部分故障位。
+            pos_ref, pos_fb, iq_ma, rpm = struct.unpack_from("<hhhh", frame, 7)
+            fault = frame[18]
+            nan = float("nan")
+            channels = (nan, abs(iq_ma) / 1000, nan, nan,
+                        rpm * math.tau / 60, float(pos_ref), float(pos_fb), nan)
+            events.append(TelemetryFrame(
+                time.perf_counter() - self._origin,
+                MotorState.FAULT if fault else MotorState.UNKNOWN,
+                fault, nan, nan, channels,
+            ))
+            if cmd == 0x32:
+                events.append(AckFrame(cmd, 0))
+        return events
+
+===== FILE: src/servoscope/core/controller.py =====
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+import threading
+import time
+
+from servoscope.protocol import (
+    AckFrame,
+    BaseProtocol,
+    ControlMode,
+    DefaultBinaryProtocol,
+    MotorState,
+    PROTOCOL_REGISTRY,
+    ParamResponse,
+    ProtocolStats,
+    SystemCommand,
+    TelemetryFrame,
+    TriggerCaptureFrame,
+    TriggerEdge,
+)
+from servoscope.transport import BaseTransport, MockMotorTransport, SerialTransport
+from servoscope.protocol.g491 import G491Protocol
+
+from .param_manager import ParamManager
+from .ring_buffer import TelemetryRingBuffer
+from .signal_gen import ExcitationGenerator, SignalConfig
+
+
+@dataclass(slots=True)
+class DeviceSnapshot:
+    connected: bool = False
+    is_mock: bool = False
+    state: MotorState = MotorState.IDLE
+    fault: int = 0
+    vbus: float = 0.0
+    temperature_c: float = 0.0
+    rx_hz: float = 0.0
+    stats: ProtocolStats | None = None
+    reply_age_s: float = float("inf")
+    hand_restart_required: bool = False
+    hand_broadcast: bool = False
+
+
+class ServoController:
+    """Qt-independent central orchestrator connecting Transport, Protocol, RingBuffer, and ParamManager.
+
+    Incoming bytes arrive on the transport's worker thread and update lock-protected state/buffers.
+    The UI polls snapshots and queued events at a fixed 30~50Hz timer rate to prevent Qt event flooding.
+    """
+
+    def __init__(self, param_manager: ParamManager | None = None) -> None:
+        self.param_manager = param_manager or ParamManager()
+        self.ring_buffer = TelemetryRingBuffer(
+            num_channels=max(8, len(self.param_manager.channels)),
+            capacity=60_000,
+        )
+        self.signal_gen = ExcitationGenerator()
+        self.protocol: BaseProtocol = DefaultBinaryProtocol()
+        self.transport: BaseTransport | None = None
+
+        self._lock = threading.RLock()
+        self._state = MotorState.IDLE
+        self._fault = 0
+        self._vbus = 0.0
+        self._temp_c = 0.0
+        self._current_mode = ControlMode.DISABLED
+        self._current_target = 0.0
+
+        # Rate estimation
+        self._rx_rate_count = 0
+        self._rx_rate_t0 = time.perf_counter()
+        self._rx_hz = 0.0
+
+        # Thread-safe queues polled by UI
+        self._log_queue: deque[tuple[str, str]] = deque(maxlen=500)
+        self._param_updates: deque[ParamResponse] = deque(maxlen=256)
+        self._trigger_captures: deque[TriggerCaptureFrame] = deque(maxlen=16)
+
+        # Excitation worker
+        self._sig_thread: threading.Thread | None = None
+        self._sig_stop = threading.Event()
+        self._native_queue: deque[bytes] = deque()
+        self._native_stop = threading.Event()
+        self._native_reply = threading.Event()
+        self._native_pending: tuple[int, int | None] | None = None
+        self._native_thread: threading.Thread | None = None
+        self.device_id = 3
+        self._last_reply = 0.0
+        self._hand_restart_required = False
+        self._hand_requested: int | None = None
+        self._hand_acknowledged = False
+        self._hand_broadcast = False
+        self._native_poll_paused = False
+
+    @property
+    def is_connected(self) -> bool:
+        return self.transport is not None and self.transport.is_connected
+
+    @property
+    def is_mock(self) -> bool:
+        return isinstance(self.transport, MockMotorTransport) and self.is_connected
+
+    def set_protocol(self, key: str) -> None:
+        if self.is_connected:
+            raise RuntimeError("请先断开串口再切换协议")
+        cls = PROTOCOL_REGISTRY.get(key)
+        if cls is None:
+            raise KeyError(f"Unknown protocol: {key}")
+        with self._lock:
+            self.protocol = cls()
+        self._push_log("INFO", f"Protocol switched to {self.protocol.name}")
+
+    def connect_serial(self, port: str, baudrate: int) -> None:
+        self.disconnect()
+        self.protocol.reset()
+        self._last_reply = 0.0
+        self._hand_restart_required = False
+        self._hand_requested = None
+        self._hand_acknowledged = False
+        self._hand_broadcast = False
+        self._native_poll_paused = False
+        self._state = MotorState.UNKNOWN
+        self._fault = 0
+        if isinstance(self.protocol, G491Protocol):
+            self.protocol.device_id = self.device_id
+        self.ring_buffer.clear()
+        tr = SerialTransport(port=port, baudrate=baudrate)
+        tr.set_callbacks(on_rx=self._on_rx_bytes, on_error=self._on_transport_error)
+        try:
+            tr.connect()
+            if not tr.is_connected:
+                raise OSError("串口在打开后立即断开，请检查 USB 连接")
+        except Exception:
+            tr.disconnect()
+            raise
+        self.transport = tr
+        self._reset_rate_meter()
+        if isinstance(self.protocol, G491Protocol):
+            self.read_all_params()
+            self._native_stop.clear()
+            self._native_thread = threading.Thread(target=self._native_loop,
+                                                   name="O30i串口轮询", daemon=True)
+            self._native_thread.start()
+            self._push_log("INFO", "原生串口：50 Hz 状态轮询；时间为主机收包时间，位置为整数 rad，电流为 |Iq|。")
+        self._push_log("INFO", f"Connected serial {port} @ {baudrate} bps ({self.protocol.name})")
+
+    def connect_mock(self, telemetry_hz: float = 1000.0, add_noise: bool = True) -> None:
+        self.disconnect()
+        # Mock motor always speaks DefaultBinaryProtocol
+        if not isinstance(self.protocol, DefaultBinaryProtocol):
+            self.protocol = DefaultBinaryProtocol()
+        else:
+            self.protocol.reset()
+        self.ring_buffer.clear()
+        tr = MockMotorTransport(telemetry_hz=telemetry_hz, add_noise=add_noise)
+        tr.set_callbacks(on_rx=self._on_rx_bytes, on_error=self._on_transport_error)
+        tr.connect()
+        self.transport = tr
+        self._reset_rate_meter()
+        self._push_log("INFO", f"Connected Mock Servo Simulator @ {telemetry_hz:.0f} Hz")
+        # Auto-read all parameters so UI syncs with virtual servo immediately
+        self.read_all_params()
+
+    def disconnect(self) -> None:
+        self.stop_excitation()
+        self._native_stop.set()
+        self._native_reply.set()
+        if self._native_thread is not None:
+            self._native_thread.join(timeout=0.7)
+            self._native_thread = None
+        with self._lock:
+            self._native_queue.clear()
+            self._native_pending = None
+        if self.transport is not None:
+            try:
+                self.transport.disconnect()
+            finally:
+                self.transport = None
+            self._push_log("INFO", "Disconnected")
+
+    # ------------------------------------------------------------------
+    # Commands (Host -> Device)
+    # ------------------------------------------------------------------
+    def send_raw(self, data: bytes) -> None:
+        if not data or not self.is_connected or self.transport is None:
+            return
+        if isinstance(self.protocol, G491Protocol):
+            if (len(data) < 6 or data[:2] != b"\x55\xaa" or
+                    len(data) != data[2] + 5 or (sum(data[2:-1]) & 255) != data[-1] or
+                    data[4] not in (0x30, 0x31, 0x32) or
+                    (data[4] != 0x30 and len(data) < 9)):
+                raise ValueError("原生发送需要一条完整的 55 AA 请求帧和正确累加校验")
+            if data[3] == 0xFF and not G491Protocol.is_broadcast_hand(data):
+                raise ValueError("广播只支持单独保存左右手，不能广播位置、查询或其他参数")
+            with self._lock:
+                # 未发出的位置目标只留最新一条，避免拖动时积压旧运动。
+                if G491Protocol.request_key(data) == (0x32, 0x29):
+                    self._native_queue = deque(frame for frame in self._native_queue
+                        if G491Protocol.request_key(frame) != (0x32, 0x29))
+                if len(self._native_queue) >= 256:
+                    self._push_log("WARN", "串口命令队列已满，本次命令未发送")
+                    return
+                self._native_queue.append(data)
+        else:
+            self.transport.send(data)
+
+    def _native_loop(self) -> None:
+        while not self._native_stop.is_set() and self.is_connected:
+            try:
+                broadcast = False
+                with self._lock:
+                    frame = (self._native_queue.popleft() if self._native_queue else
+                             None if self._native_poll_paused else self.protocol.encode_status())
+                    if frame is not None:
+                        broadcast = G491Protocol.is_broadcast_hand(frame)
+                        self._native_pending = None if broadcast else G491Protocol.request_key(frame)
+                        self._native_reply.clear()
+                        self.transport.send(frame)
+                        if not self.is_connected:
+                            raise OSError("串口已断开，未确认请求发送")
+                        if broadcast:
+                            self._native_poll_paused = True
+                if frame is None:
+                    self._native_stop.wait(.02)
+                    continue
+                if broadcast:
+                    self._push_log("INFO", "左右手广播已发送，不等待应答，也不宣称全部保存成功。"
+                                   "请统一复位，再逐个按新 ID 读取手别验证。")
+                    self._native_stop.wait(.15)
+                elif not self._native_reply.wait(.35) and not self._native_stop.is_set():
+                    self._push_log("WARN", "设备应答超时；命令不自动重发，请核对端口、ID 和接线")
+                with self._lock:
+                    self._native_pending = None
+                self._native_stop.wait(.02)
+            except Exception as exc:
+                self._push_log("ERROR", f"串口轮询失败：{exc}")
+                break
+
+    def _encode_send(self, method, *args) -> bool:
+        if not self.is_connected:
+            self._push_log("WARN", "请先连接串口")
+            return False
+        try:
+            with self._lock:
+                frame = method(*args)
+            self.send_raw(frame)
+            return True
+        except (ValueError, NotImplementedError) as exc:
+            self._push_log("WARN", str(exc))
+            return False
+
+    def estop(self) -> None:
+        self.stop_excitation()
+        self._current_mode = ControlMode.DISABLED
+        self._current_target = 0.0
+        with self._lock:
+            self._native_queue.clear()
+            self._encode_send(self.protocol.encode_system_command, SystemCommand.ESTOP_DISABLE)
+            if isinstance(self.protocol, G491Protocol):
+                self.read_param(0x20)
+        self._push_log("WARN", "已请求限流归零停机；需收到设备应答，不能替代硬件急停。")
+
+    def enable_motor(self) -> None:
+        if self._hand_restart_required:
+            self._push_log("WARN", "请先复位电机并按新 ID 重连，再恢复限流。")
+            return
+        if self._encode_send(self.protocol.encode_system_command, SystemCommand.ENABLE):
+            if isinstance(self.protocol, G491Protocol):
+                self.read_param(0x20)
+            self._push_log("INFO", "已请求恢复限流，原位置目标仍有效")
+
+    def calibrate_motor(self) -> None:
+        self.stop_excitation()
+        if self._encode_send(self.protocol.encode_system_command, SystemCommand.CALIBRATE_MOTOR_ENCODER):
+            self._push_log("INFO", "已请求电机/编码器校准")
+
+    def clear_fault(self) -> None:
+        if self._encode_send(self.protocol.encode_system_command, SystemCommand.CLEAR_FAULT):
+            self._push_log("INFO", "已请求清故障")
+
+    def save_flash(self) -> None:
+        if self._encode_send(self.protocol.encode_system_command, SystemCommand.SAVE_TO_FLASH):
+            self._push_log("INFO", "已请求保存三环增益到 Flash")
+
+    def set_control_target(self, mode: ControlMode, target: float) -> None:
+        if self._hand_restart_required and mode != ControlMode.DISABLED:
+            self._push_log("WARN", "手别已请求修改，请复位电机并按新 ID 重新连接后再发送位置。")
+            return
+        if self._encode_send(self.protocol.encode_control_target, mode, target):
+            self._current_mode = mode
+            self._current_target = float(target)
+
+    def read_param(self, param_id: int) -> None:
+        self._encode_send(self.protocol.encode_param_read, param_id)
+
+    def read_all_params(self) -> None:
+        for meta in self.param_manager.ordered_params():
+            self.read_param(meta.param_id)
+
+    def set_hand(self, hand: int, broadcast: bool = False) -> None:
+        if not broadcast:
+            self.write_param(0x1A, hand)
+            return
+        if not self.is_connected or not isinstance(self.protocol, G491Protocol):
+            self._push_log("WARN", "请先连接电机原生串口")
+            return
+        try:
+            frame = self.protocol.encode_hand(hand, True)
+        except ValueError as exc:
+            self._push_log("WARN", str(exc))
+            return
+        self.stop_excitation()
+        with self._lock:
+            self._native_queue.clear()
+            self._hand_requested = None
+            self._hand_acknowledged = False
+            self._hand_restart_required = True
+            self._hand_broadcast = True
+            self.send_raw(frame)
+        self._push_log("INFO", "已排队广播到本串口可到达的所有电机；没有单机应答，需统一复位验证。")
+
+    def write_param(self, param_id: int, value: float) -> None:
+        if isinstance(self.protocol, G491Protocol) and self._hand_restart_required and param_id != 0x1A:
+            self._push_log("WARN", "手别修改后请先复位并按新 ID 重连，再修改其他参数。")
+            return
+        if isinstance(self.protocol, G491Protocol) and param_id == 0x1A:
+            if not self.is_connected:
+                self._push_log("WARN", "请先连接串口再保存左右手")
+                return
+            self.stop_excitation()
+            with self._lock:
+                self._native_queue.clear()
+                self._hand_requested = int(value)
+                self._hand_acknowledged = False
+                self._hand_broadcast = False
+                self._native_poll_paused = False
+                self._hand_restart_required = True
+            self._push_log("INFO", "保存手别会停机，当前仍使用旧 ID 应答；读回成功后请复位电机。")
+        clamped = self.param_manager.set_edit_value(param_id, value)
+        if self._encode_send(self.protocol.encode_param_write, param_id, clamped):
+            if isinstance(self.protocol, G491Protocol):
+                self.read_param(param_id)
+
+    def write_modified_params(self) -> int:
+        dirty = self.param_manager.dirty_params()
+        for meta in dirty:
+            self.write_param(meta.param_id, meta.edit_value)
+        if dirty:
+            self._push_log("INFO", f"Sent {len(dirty)} modified parameter(s)")
+        return len(dirty)
+
+    def arm_trigger_scope(
+        self,
+        channel_index: int,
+        edge: TriggerEdge,
+        threshold: float,
+        sample_count: int = 512,
+    ) -> None:
+        self._encode_send(self.protocol.encode_trigger_arm,
+                          channel_index, edge, threshold, sample_count)
+        self._push_log(
+            "INFO",
+            f"Trigger Scope armed: CH{channel_index} {edge.name} @ {threshold:.3f} ({sample_count} pts)",
+        )
+
+    # ------------------------------------------------------------------
+    # Excitation Signal Generator (50Hz command stream)
+    # ------------------------------------------------------------------
+    def start_excitation(self, mode: ControlMode, config: SignalConfig) -> None:
+        if self._hand_restart_required:
+            self._push_log("WARN", "请先复位电机并按新 ID 重连，再启动位置激励。")
+            return
+        self.stop_excitation()
+        self._current_mode = mode
+        self.signal_gen.start(time.perf_counter(), config)
+        self._sig_stop.clear()
+        self._sig_thread = threading.Thread(
+            target=self._excitation_loop, args=(mode,), name="ExcitationGen", daemon=True
+        )
+        self._sig_thread.start()
+        self._push_log(
+            "INFO",
+            f"Excitation started: {config.waveform.value} amp={config.amplitude} "
+            f"offset={config.offset} f={config.frequency_hz}Hz ({mode.name})",
+        )
+
+    def stop_excitation(self) -> None:
+        self.signal_gen.stop()
+        self._sig_stop.set()
+        if self._sig_thread is not None and self._sig_thread.is_alive():
+            self._sig_thread.join(timeout=0.3)
+        self._sig_thread = None
+
+    def _excitation_loop(self, mode: ControlMode) -> None:
+        while not self._sig_stop.is_set() and self.signal_gen.active and self.is_connected:
+            val = self.signal_gen.evaluate(time.perf_counter())
+            self.set_control_target(mode, val)
+            self._sig_stop.wait(0.02)  # 50 Hz setpoint update
+
+    # ------------------------------------------------------------------
+    # RX Callbacks & UI Polling
+    # ------------------------------------------------------------------
+    def _on_rx_bytes(self, data: bytes) -> None:
+        with self._lock:
+            events = self.protocol.feed(data)
+            if isinstance(self.protocol, G491Protocol) and self._native_pending in self.protocol.reply_keys:
+                self._native_reply.set()
+            now = time.perf_counter()
+            for ev in events:
+                if isinstance(ev, TelemetryFrame):
+                    self._last_reply = now
+                    self._state = ev.state
+                    self._fault = ev.fault
+                    self._vbus = ev.vbus
+                    self._temp_c = ev.temperature_c
+                    self.ring_buffer.append(ev.timestamp_s, ev.channels)
+                    self._rx_rate_count += 1
+                elif isinstance(ev, ParamResponse):
+                    if ev.ok:
+                        self.param_manager.apply_device_value(ev.param_id, ev.value)
+                    self._param_updates.append(ev)
+                    if (isinstance(self.protocol, G491Protocol) and ev.param_id == 0x1A
+                            and self._hand_requested is not None and self._hand_acknowledged):
+                        if ev.ok and ev.value == self._hand_requested:
+                            self._log_queue.append((self._ts_str(),
+                                f"[INFO] 手别已保存并读回：{'左手' if ev.value else '右手'}。"
+                                "请复位电机后选择对应 ID 重连；ID 映射为 3↔19、7↔15、11不变。"))
+                        else:
+                            self._log_queue.append((self._ts_str(), "[WARN] 手别读回与请求不一致，请检查后重新保存。"))
+                        self._hand_requested = None
+                elif isinstance(ev, TriggerCaptureFrame):
+                    self._trigger_captures.append(ev)
+                    self._log_queue.append(
+                        (
+                            self._ts_str(),
+                            f"[INFO] Trigger capture received: CH{ev.channel_index}, "
+                            f"{len(ev.samples)} pts @ {ev.sample_rate_hz:.0f} Hz",
+                        )
+                    )
+                elif isinstance(ev, AckFrame):
+                    if (isinstance(self.protocol, G491Protocol) and
+                            self._native_pending == (0x32, 0x1A) and ev.status == 0):
+                        self._hand_acknowledged = True
+                    if ev.status != 0:
+                        self._log_queue.append(
+                            (self._ts_str(), f"[WARN] Command 0x{ev.cmd_id:02X} NACK ({ev.status})")
+                        )
+
+            dt = now - self._rx_rate_t0
+            if dt >= 0.5:
+                self._rx_hz = self._rx_rate_count / dt
+                self._rx_rate_count = 0
+                self._rx_rate_t0 = now
+
+    def _on_transport_error(self, msg: str) -> None:
+        self._push_log("ERROR", msg)
+
+    def _reset_rate_meter(self) -> None:
+        with self._lock:
+            self._rx_rate_count = 0
+            self._rx_rate_t0 = time.perf_counter()
+            self._rx_hz = 0.0
+
+    def _ts_str(self) -> str:
+        return time.strftime("%H:%M:%S")
+
+    def _push_log(self, level: str, message: str) -> None:
+        with self._lock:
+            self._log_queue.append((self._ts_str(), f"[{level}] {message}"))
+
+    def get_snapshot(self) -> DeviceSnapshot:
+        with self._lock:
+            s = self.protocol.stats
+            stats_copy = ProtocolStats(
+                rx_frames=s.rx_frames,
+                rx_bytes=s.rx_bytes,
+                crc_errors=s.crc_errors,
+                dropped_bytes=s.dropped_bytes,
+                tx_frames=s.tx_frames,
+                tx_bytes=s.tx_bytes,
+            )
+            return DeviceSnapshot(
+                connected=self.is_connected,
+                is_mock=self.is_mock,
+                state=self._state,
+                fault=self._fault,
+                vbus=self._vbus,
+                temperature_c=self._temp_c,
+                rx_hz=self._rx_hz if self.is_connected and time.perf_counter() - self._last_reply < 1 else 0.0,
+                reply_age_s=time.perf_counter() - self._last_reply if self._last_reply else float("inf"),
+                stats=stats_copy,
+                hand_restart_required=self._hand_restart_required,
+                hand_broadcast=self._hand_broadcast,
+            )
+
+    def drain_logs(self) -> list[tuple[str, str]]:
+        with self._lock:
+            items = list(self._log_queue)
+            self._log_queue.clear()
+            return items
+
+    def drain_param_updates(self) -> list[ParamResponse]:
+        with self._lock:
+            items = list(self._param_updates)
+            self._param_updates.clear()
+            return items
+
+    def drain_trigger_captures(self) -> list[TriggerCaptureFrame]:
+        with self._lock:
+            items = list(self._trigger_captures)
+            self._trigger_captures.clear()
+            return items
+
+===== FILE: src/servoscope/ui/main_window.py =====
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QSpinBox,
+    QStatusBar,
+    QTabWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from servoscope.core import ServoController, ParamManager
+from servoscope.core.param_manager import default_config_path
+from servoscope.protocol import MotorState, PROTOCOL_REGISTRY, decode_fault_bits
+from servoscope.transport import list_serial_ports
+
+from .control_panel import ControlPanel
+from .param_panel import ParamPanel
+from .programmer_panel import ProgrammerPanel
+from .scope_widget import ScopeWidget
+from .terminal_panel import TerminalPanel
+
+
+class MainWindow(QMainWindow):
+    """ServoScope Main Window with fixed 40Hz UI polling and Spacebar global E-STOP."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("ServoScope - 伺服/FOC 电机调试上位机")
+        self.resize(1600, 920)
+
+        self.controller = ServoController(ParamManager(default_config_path().with_name("o30i.yaml")))
+        self.controller.set_protocol("g491")
+        self._fault_blink = False
+        self._build_ui()
+        self._refresh_ports()
+
+        # Global Spacebar E-STOP filter (ignored only while typing inside text inputs)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+        # Fixed 40Hz UI refresh timer (prevents high-rate serial thread from flooding Qt event loop)
+        self._ui_timer = QTimer(self)
+        self._ui_timer.setInterval(25)
+        self._ui_timer.timeout.connect(self._on_ui_tick)
+        self._ui_timer.start()
+
+        # Blink timer for FAULT badge
+        self._blink_timer = QTimer(self)
+        self._blink_timer.setInterval(400)
+        self._blink_timer.timeout.connect(self._toggle_fault_blink)
+        self._blink_timer.start()
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(8, 8, 8, 6)
+        main_layout.setSpacing(6)
+
+        # --- Top Bar: Connection + Protocol + E-STOP ---
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(6)
+
+        self.combo_port = QComboBox()
+        self.combo_port.setMinimumWidth(190)
+
+        btn_refresh = QPushButton("刷新串口")
+        btn_refresh.clicked.connect(self._refresh_ports)
+
+        self.combo_baud = QComboBox()
+        self.combo_baud.setEditable(True)
+        for b in ("115200", "460800", "921600", "2000000"):
+            self.combo_baud.addItem(b)
+        self.combo_baud.setCurrentText("921600")
+        self.combo_baud.setFixedWidth(95)
+
+        self.combo_proto = QComboBox()
+        self.combo_proto.addItem(PROTOCOL_REGISTRY["g491"].name, "g491")
+        self.combo_proto.currentIndexChanged.connect(self._on_protocol_changed)
+
+        self.btn_connect = QPushButton("连接串口")
+        self.btn_connect.setObjectName("primaryBtn")
+        self.btn_connect.clicked.connect(self._toggle_serial_connect)
+
+        self.btn_mock = QPushButton("启动 Mock 仿真电机")
+        self.btn_mock.setObjectName("successBtn")
+        self.btn_mock.setVisible(False)
+        self.btn_mock.clicked.connect(self._toggle_mock_connect)
+
+        self.spin_device_id = QSpinBox()
+        self.spin_device_id.setRange(1, 254)
+        self.spin_device_id.setValue(99)
+        self.controller.device_id = 99
+        self.spin_device_id.valueChanged.connect(lambda value: setattr(self.controller, "device_id", value))
+        self.btn_estop = QPushButton("限流归零停机 [Space]")
+        self.btn_estop.setObjectName("estopBtn")
+        self.btn_estop.clicked.connect(self.controller.estop)
+
+        top_bar.addWidget(QLabel("端口:"))
+        top_bar.addWidget(self.combo_port)
+        top_bar.addWidget(btn_refresh)
+        top_bar.addWidget(QLabel("波特率:"))
+        top_bar.addWidget(self.combo_baud)
+        top_bar.addWidget(QLabel("协议:"))
+        top_bar.addWidget(self.combo_proto)
+        top_bar.addWidget(QLabel("设备 ID:"))
+        top_bar.addWidget(self.spin_device_id)
+        top_bar.addWidget(self.btn_connect)
+        top_bar.addWidget(self.btn_mock)
+        top_bar.addStretch(1)
+        top_bar.addWidget(self.btn_estop)
+        main_layout.addLayout(top_bar)
+        info = QLabel("直连电机原生串口 921600 / 8N1；位置单位为电机轴整数 rad。时间轴为主机收包时间。"
+                      "G474 同时发令会覆盖目标，请调试时断开另一控制端。")
+        info.setWordWrap(True)
+        main_layout.addWidget(info)
+
+        # --- Status Badges Strip ---
+        badge_bar = QHBoxLayout()
+        badge_bar.setSpacing(8)
+
+        self.lbl_state = QLabel("STATE: DISCONNECTED")
+        self.lbl_state.setObjectName("badge")
+
+        self.lbl_vbus = QLabel("Vbus: --.- V")
+        self.lbl_vbus.setObjectName("badge")
+
+        self.lbl_temp = QLabel("Temp: --.- °C")
+        self.lbl_temp.setObjectName("badge")
+
+        self.lbl_rate = QLabel("RX: 0 Hz")
+        self.lbl_rate.setObjectName("badge")
+
+        self.lbl_fault = QLabel("FAULT: NONE")
+        self.lbl_fault.setObjectName("badge")
+
+        self.btn_quick_clear = QPushButton("一键清故障")
+        self.btn_quick_clear.setVisible(False)
+        self.btn_quick_clear.clicked.connect(self.controller.clear_fault)
+
+        badge_bar.addWidget(self.lbl_state)
+        badge_bar.addWidget(self.lbl_vbus)
+        badge_bar.addWidget(self.lbl_temp)
+        badge_bar.addWidget(self.lbl_rate)
+        badge_bar.addWidget(self.lbl_fault)
+        badge_bar.addWidget(self.btn_quick_clear)
+        badge_bar.addStretch(1)
+        main_layout.addLayout(badge_bar)
+
+        # --- Center 3-Column Splitter ---
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        self.control_panel = ControlPanel(self.controller)
+        self.control_panel.setMinimumWidth(290)
+        self.control_panel.setMaximumWidth(340)
+
+        self.scope_widget = ScopeWidget(self.controller)
+
+        self.right_tabs = QTabWidget()
+        self.right_tabs.setMinimumWidth(410)
+        self.param_panel = ParamPanel(self.controller)
+        self.terminal_panel = TerminalPanel(self.controller)
+        self.right_tabs.addTab(self.param_panel, "参数表 (Params)")
+        self.right_tabs.addTab(self.terminal_panel, "日志与终端 (Terminal)")
+
+        splitter.addWidget(self.control_panel)
+        splitter.addWidget(self.scope_widget)
+        splitter.addWidget(self.right_tabs)
+        splitter.setSizes([290, 780, 380])
+        self.main_tabs = QTabWidget()
+        self.main_tabs.addTab(splitter, "串口调试与波形")
+        self.programmer_panel = ProgrammerPanel(self.controller)
+        self.programmer_panel.identity_programmed.connect(self.spin_device_id.setValue)
+        self.main_tabs.addTab(self.programmer_panel, "J-Link 量产烧录")
+        main_layout.addWidget(self.main_tabs, 1)
+
+        # --- Bottom Status Bar ---
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
+        self.lbl_stats = QLabel("RX: 0 frames | TX: 0 frames | CRC Err: 0 | Dropped: 0 B")
+        self.status_bar.addPermanentWidget(self.lbl_stats)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Space:
+            focus = QApplication.focusWidget()
+            if not isinstance(focus, (QLineEdit, QPlainTextEdit, QTextEdit)):
+                self.controller.estop()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _refresh_ports(self) -> None:
+        self.combo_port.clear()
+        ports = list_serial_ports()
+        if not ports:
+            self.combo_port.addItem("未检测到串口", "")
+            return
+        for dev, desc in ports:
+            self.combo_port.addItem(desc, dev)
+
+    def _on_protocol_changed(self) -> None:
+        key = self.combo_proto.currentData()
+        if key:
+            self.controller.set_protocol(str(key))
+
+    def _toggle_serial_connect(self) -> None:
+        if self.programmer_panel.busy:
+            QMessageBox.information(self, "烧录进行中", "请等待烧录任务结束后再连接串口。")
+            return
+        if self.controller.is_connected and not self.controller.is_mock:
+            self.controller.disconnect()
+            self._sync_conn_buttons()
+            return
+        port = self.combo_port.currentData()
+        if not port:
+            QMessageBox.warning(self, "连接串口", "未找到可用串口，可先点击“启动 Mock 仿真电机”体验完整功能。")
+            return
+        try:
+            baud = int(self.combo_baud.currentText().strip())
+            self.controller.connect_serial(str(port), baud)
+        except Exception as exc:
+            QMessageBox.critical(self, "串口连接失败",
+                f"无法打开 {port}：{exc}\n\n"
+                "请先断开其他上位机或串口助手，再刷新串口重连。\n"
+                "左右手改变的是设备 ID，不会造成 COM 端口占用。")
+        self._sync_conn_buttons()
+
+    def _toggle_mock_connect(self) -> None:
+        if self.controller.is_mock:
+            self.controller.disconnect()
+        else:
+            # Ensure dropdown matches DefaultBinaryProtocol when starting mock
+            idx = self.combo_proto.findData("default_binary")
+            if idx >= 0:
+                self.combo_proto.setCurrentIndex(idx)
+            self.controller.connect_mock(telemetry_hz=1000.0)
+        self._sync_conn_buttons()
+
+    def _sync_conn_buttons(self) -> None:
+        conn = self.controller.is_connected
+        mock = self.controller.is_mock
+        self.btn_connect.setText("断开串口" if (conn and not mock) else "连接串口")
+        self.btn_mock.setText("停止 Mock 仿真" if mock else "启动 Mock 仿真电机")
+        self.control_panel.set_mock_mode_visible(mock)
+        self.spin_device_id.setEnabled(not conn)
+        self.combo_proto.setEnabled(not conn)
+
+    def _toggle_fault_blink(self) -> None:
+        self._fault_blink = not self._fault_blink
+
+    def _on_ui_tick(self) -> None:
+        snap = self.controller.get_snapshot()
+        # USB 掉线后同步按钮与 ID 编辑状态，不保留假连接界面。
+        self._sync_conn_buttons()
+
+        # 1. Scope waveform update
+        self.scope_widget.refresh_plot()
+
+        # 2. Drain events
+        self.terminal_panel.append_logs(self.controller.drain_logs())
+        updates = self.controller.drain_param_updates()
+        self.param_panel.apply_param_responses(updates)
+        for response in updates:
+            if response.param_id == 0x1A and response.ok:
+                self.control_panel.combo_hand.setCurrentIndex(int(response.value))
+        self.scope_widget.handle_trigger_captures(self.controller.drain_trigger_captures())
+
+        # 3. Update status badges
+        if not snap.connected:
+            self.lbl_state.setText("STATE: DISCONNECTED")
+            self.lbl_state.setStyleSheet("color: #8B949E;")
+            self.lbl_vbus.setText("Vbus: --.- V")
+            self.lbl_temp.setText("Temp: --.- °C")
+            self.lbl_rate.setText("RX: 0 Hz")
+            self.lbl_fault.setText("已上报故障：无（非完整故障集）")
+            self.lbl_fault.setStyleSheet("")
+            self.btn_quick_clear.setVisible(False)
+        else:
+            mode_tag = " [MOCK]" if snap.is_mock else ""
+            self.lbl_state.setText("状态：协议未提供" if snap.state == MotorState.UNKNOWN else f"STATE: {snap.state.name}{mode_tag}")
+            if snap.reply_age_s > 1:
+                self.lbl_state.setText("等待设备应答（检查 ID / 接线）")
+            if snap.hand_restart_required:
+                self.lbl_state.setText("广播已请求：统一复位后按新 ID 验证" if snap.hand_broadcast else
+                                       "手别已请求修改：读回后复位，按新 ID 重连")
+            state_colors = {
+                MotorState.IDLE: "#8B949E",
+                MotorState.CALIBRATING: "#FBBF24",
+                MotorState.CLOSED_LOOP: "#3FB950",
+                MotorState.FAULT: "#F85149",
+            }
+            c = state_colors.get(snap.state, "#E6EDF3")
+            self.lbl_state.setStyleSheet(f"color: {c}; border-color: {c};")
+            self.lbl_vbus.setText("Vbus: 未提供")
+            self.lbl_temp.setText("温度：未采集")
+            self.lbl_rate.setText(f"状态回复: {snap.rx_hz:.0f} Hz")
+
+            if snap.fault != 0:
+                fault_txt = ", ".join(label for bit, label in {4: "过流", 8: "编码器"}.items() if snap.fault & bit) or f"原始位 0x{snap.fault:02X}"
+                self.lbl_fault.setText(f"FAULT: {fault_txt}")
+                bg = "#DA3633" if self._fault_blink else "#5C1919"
+                self.lbl_fault.setStyleSheet(
+                    f"background-color: {bg}; color: #FFFFFF; border-color: #F85149;"
+                )
+                self.btn_quick_clear.setVisible(False)
+            else:
+                self.lbl_fault.setText("已上报故障：无（非完整故障集）")
+                self.lbl_fault.setStyleSheet("color: #3FB950;")
+                self.btn_quick_clear.setVisible(False)
+
+        if snap.stats is not None:
+            st = snap.stats
+            self.lbl_stats.setText(
+                f"RX: {st.rx_frames} frames ({st.rx_bytes} B) | "
+                f"TX: {st.tx_frames} frames | CRC Err: {st.crc_errors} | Dropped: {st.dropped_bytes} B"
+            )
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.programmer_panel.busy:
+            QMessageBox.information(self, "烧录进行中", "请等待任务结束，或先点击中止，确保烧录记录写完后再关闭。")
+            event.ignore()
+            return
+        self._ui_timer.stop()
+        self._blink_timer.stop()
+        self.controller.disconnect()
+        super().closeEvent(event)
+
+===== FILE: src/servoscope/ui/control_panel.py =====
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from servoscope.core import ServoController, SignalConfig, WaveformType
+from servoscope.protocol import ControlMode
+
+
+class ControlPanel(QWidget):
+    """Left dock panel: mode selector, target setpoint controls, calibration, and signal generator."""
+
+    MODE_ITEMS = [
+        ("停机（电流上限归零）", ControlMode.DISABLED, "", (0.0, 0.0)),
+        ("位置三环", ControlMode.POSITION, "rad", (-32768.0, 32767.0)),
+    ]
+
+    def __init__(self, controller: ServoController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self._slider_scale = 1.0
+        self._syncing_slider = False
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(8)
+
+        # --- 1. Mode & Target Group ---
+        grp_ctrl = QGroupBox("运动控制 (Motion Control)")
+        v_ctrl = QVBoxLayout(grp_ctrl)
+
+        self.combo_mode = QComboBox()
+        for label, mode, _unit, _rng in self.MODE_ITEMS:
+            self.combo_mode.addItem(label, mode)
+        self.combo_mode.setCurrentIndex(1)  # Default to Velocity for fast testing
+        self.combo_mode.currentIndexChanged.connect(self._on_mode_changed)
+        v_ctrl.addWidget(QLabel("控制模式:"))
+        v_ctrl.addWidget(self.combo_mode)
+
+        row_target = QHBoxLayout()
+        self.spin_target = QDoubleSpinBox()
+        self.spin_target.setDecimals(0)
+        self.spin_target.setRange(-100.0, 100.0)
+        self.spin_target.setSingleStep(1.0)
+        self.spin_target.valueChanged.connect(self._on_spin_changed)
+
+        self.lbl_unit = QLabel("rad/s")
+        self.lbl_unit.setFixedWidth(42)
+        row_target.addWidget(self.spin_target, 1)
+        row_target.addWidget(self.lbl_unit)
+        v_ctrl.addWidget(QLabel("目标设定值:"))
+        v_ctrl.addLayout(row_target)
+
+        self.slider_target = QSlider(Qt.Orientation.Horizontal)
+        self.slider_target.setRange(-10000, 10000)
+        self.slider_target.valueChanged.connect(self._on_slider_changed)
+        v_ctrl.addWidget(self.slider_target)
+
+        self.chk_live_send = QCheckBox("拖动/调节时实时下发")
+        self.chk_live_send.setChecked(False)
+        v_ctrl.addWidget(self.chk_live_send)
+
+        # Quick nudge buttons
+        grid_nudge = QGridLayout()
+        nudges = [("-10", -10.0), ("-1", -1.0), ("清零", 0.0), ("+1", 1.0), ("+10", 10.0)]
+        for col, (text, delta) in enumerate(nudges):
+            btn = QPushButton(text)
+            if delta == 0.0:
+                btn.clicked.connect(lambda _chk=False: self._set_target_value(0.0, send=True))
+            else:
+                btn.clicked.connect(
+                    lambda _chk=False, d=delta: self._set_target_value(
+                        self.spin_target.value() + d, send=True
+                    )
+                )
+            grid_nudge.addWidget(btn, 0, col)
+        v_ctrl.addLayout(grid_nudge)
+
+        self.btn_send_target = QPushButton("下发位置目标")
+        self.btn_send_target.setObjectName("primaryBtn")
+        self.btn_send_target.clicked.connect(self._send_current_target)
+        v_ctrl.addWidget(self.btn_send_target)
+
+        layout.addWidget(grp_ctrl)
+
+        # --- 2. System Actions ---
+        grp_sys = QGroupBox("驱动器指令 (Drive Actions)")
+        grid_sys = QGridLayout(grp_sys)
+
+        btn_enable = QPushButton("恢复限流")
+        btn_enable.setToolTip("恢复停机前读取到的非零限流；旧位置目标仍然有效。")
+        btn_enable.setObjectName("successBtn")
+        btn_enable.clicked.connect(self.controller.enable_motor)
+
+        btn_calib = QPushButton("重新校准")
+        btn_calib.clicked.connect(self.controller.calibrate_motor)
+        btn_calib.setEnabled(False)
+        btn_calib.setToolTip("固件上电自动校准；原生串口没有手动校准命令。")
+
+        btn_clear_fault = QPushButton("清故障（Ozone）")
+        btn_clear_fault.clicked.connect(self.controller.clear_fault)
+        btn_clear_fault.setEnabled(False)
+        btn_clear_fault.setToolTip("请在 Ozone 停机并设置 axis.command.clear_errors=true。")
+
+        self.btn_mock_fault = QPushButton("Mock 注入过流故障")
+        self.btn_mock_fault.clicked.connect(self._inject_mock_fault)
+        self.btn_mock_fault.setVisible(False)
+
+        grid_sys.addWidget(btn_enable, 0, 0)
+        grid_sys.addWidget(btn_calib, 0, 1)
+        grid_sys.addWidget(btn_clear_fault, 1, 0)
+        grid_sys.addWidget(self.btn_mock_fault, 1, 1)
+        self.combo_hand = QComboBox()
+        self.combo_hand.addItem("右手", 0)
+        self.combo_hand.addItem("左手", 1)
+        self.btn_hand = QPushButton("保存左右手")
+        self.btn_hand.setToolTip("写入 Flash 后停机，复位电机后按新 ID 重连；不改变电机转向。")
+        self.chk_hand_broadcast = QCheckBox("广播本总线全部电机（取消则只配置当前 ID）")
+        self.chk_hand_broadcast.setChecked(True)
+        self.chk_hand_broadcast.setToolTip("广播不回包，保存后统一复位，再按新 ID 分别读取验证。")
+        self.btn_hand.clicked.connect(lambda: self.controller.set_hand(
+            self.combo_hand.currentData(), self.chk_hand_broadcast.isChecked()))
+        grid_sys.addWidget(self.combo_hand, 2, 0)
+        grid_sys.addWidget(self.btn_hand, 2, 1)
+        grid_sys.addWidget(self.chk_hand_broadcast, 3, 0, 1, 2)
+        layout.addWidget(grp_sys)
+
+        # --- 3. Excitation Generator ---
+        grp_sig = QGroupBox("调参激励发生器 (Excitation)")
+        form = QFormLayout(grp_sig)
+
+        self.combo_wave = QComboBox()
+        self.combo_wave.addItem("单次阶跃 (Step)", WaveformType.STEP)
+        self.combo_wave.addItem("周期方波 (Square)", WaveformType.SQUARE)
+        self.combo_wave.setCurrentIndex(1)
+
+        self.spin_amp = QDoubleSpinBox()
+        self.spin_amp.setRange(0.001, 500.0)
+        self.spin_amp.setDecimals(0)
+        self.spin_amp.setValue(5.0)
+
+        self.spin_offset = QDoubleSpinBox()
+        self.spin_offset.setRange(-500.0, 500.0)
+        self.spin_offset.setDecimals(0)
+        self.spin_offset.setValue(0.0)
+
+        self.spin_freq = QDoubleSpinBox()
+        self.spin_freq.setRange(0.05, 20.0)
+        self.spin_freq.setDecimals(2)
+        self.spin_freq.setSingleStep(0.1)
+        self.spin_freq.setValue(0.5)
+
+        form.addRow("波形类型:", self.combo_wave)
+        form.addRow("幅值:", self.spin_amp)
+        form.addRow("偏置:", self.spin_offset)
+        form.addRow("频率 (Hz):", self.spin_freq)
+
+        row_sig_btn = QHBoxLayout()
+        self.btn_sig_start = QPushButton("启动激励")
+        self.btn_sig_start.setObjectName("primaryBtn")
+        self.btn_sig_start.clicked.connect(self._start_excitation)
+
+        self.btn_sig_stop = QPushButton("停止更新")
+        self.btn_sig_stop.setToolTip("停止目标更新，电机保持最后一个位置目标。")
+        self.btn_sig_stop.clicked.connect(self._stop_excitation)
+
+        row_sig_btn.addWidget(self.btn_sig_start)
+        row_sig_btn.addWidget(self.btn_sig_stop)
+        form.addRow(row_sig_btn)
+
+        layout.addWidget(grp_sig)
+        layout.addStretch(1)
+
+        self._on_mode_changed(self.combo_mode.currentIndex())
+
+    def current_mode(self) -> ControlMode:
+        return self.combo_mode.currentData()
+
+    def set_mock_mode_visible(self, is_mock: bool) -> None:
+        self.btn_mock_fault.setEnabled(is_mock)
+
+    def _on_mode_changed(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self.MODE_ITEMS):
+            return
+        _label, _mode, unit, (lo, hi) = self.MODE_ITEMS[idx]
+        self.lbl_unit.setText(unit)
+        self._syncing_slider = True
+        self.spin_target.setRange(lo, hi)
+        self.slider_target.setRange(int(lo * self._slider_scale), int(hi * self._slider_scale))
+        self.spin_target.setValue(0.0)
+        self.slider_target.setValue(0)
+        self._syncing_slider = False
+
+    def _on_spin_changed(self, val: float) -> None:
+        if self._syncing_slider:
+            return
+        self._syncing_slider = True
+        self.slider_target.setValue(int(round(val * self._slider_scale)))
+        self._syncing_slider = False
+        if self.chk_live_send.isChecked():
+            self._send_current_target()
+
+    def _on_slider_changed(self, raw: int) -> None:
+        if self._syncing_slider:
+            return
+        val = raw / self._slider_scale
+        self._syncing_slider = True
+        self.spin_target.setValue(val)
+        self._syncing_slider = False
+        if self.chk_live_send.isChecked():
+            self._send_current_target()
+
+    def _set_target_value(self, val: float, send: bool = False) -> None:
+        self.spin_target.setValue(val)
+        if send:
+            self._send_current_target()
+
+    def _send_current_target(self) -> None:
+        self.controller.set_control_target(self.current_mode(), self.spin_target.value())
+
+    def _start_excitation(self) -> None:
+        mode = self.current_mode()
+        if mode == ControlMode.DISABLED:
+            mode = ControlMode.POSITION
+            self.combo_mode.setCurrentIndex(1)
+        cfg = SignalConfig(
+            waveform=self.combo_wave.currentData(),
+            amplitude=self.spin_amp.value(),
+            offset=self.spin_offset.value(),
+            frequency_hz=self.spin_freq.value(),
+        )
+        self.controller.start_excitation(mode, cfg)
+
+    def _stop_excitation(self) -> None:
+        self.controller.stop_excitation()
+
+    def _inject_mock_fault(self) -> None:
+        from servoscope.transport import MockMotorTransport
+
+        if isinstance(self.controller.transport, MockMotorTransport):
+            self.controller.transport.inject_fault(0x0004)  # OVERCURRENT
+
+===== FILE: src/servoscope/ui/param_panel.py =====
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QMessageBox,
+    QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from servoscope.core import ParamMeta, ServoController
+from servoscope.protocol import ParamResponse
+
+
+class ParamPanel(QWidget):
+    """Metadata-driven grouped parameter tree table with dirty highlight & JSON import/export."""
+
+    COL_NAME = 0
+    COL_VALUE = 1
+    COL_UNIT = 2
+    COL_ID = 3
+
+    def __init__(self, controller: ServoController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self._items_by_id: dict[int, QTreeWidgetItem] = {}
+        self._updating_ui = False
+        self._build_ui()
+        self.populate_tree()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
+
+        row_top = QHBoxLayout()
+        btn_read = QPushButton("读取全部")
+        btn_read.clicked.connect(self.controller.read_all_params)
+
+        btn_write = QPushButton("写入修改项")
+        btn_write.setObjectName("primaryBtn")
+        btn_write.clicked.connect(self._write_modified)
+
+        btn_flash = QPushButton("保存三环增益到 Flash")
+        btn_flash.setObjectName("successBtn")
+        btn_flash.clicked.connect(self.controller.save_flash)
+
+        row_top.addWidget(btn_read)
+        row_top.addWidget(btn_write)
+        row_top.addWidget(btn_flash)
+        layout.addLayout(row_top)
+
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(4)
+        self.tree.setHeaderLabels(["参数名称", "值（双击修改）", "单位", "ID"])
+        self.tree.setAlternatingRowColors(True)
+        header = self.tree.header()
+        header.setSectionResizeMode(self.COL_NAME, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(self.COL_VALUE, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(self.COL_UNIT, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(self.COL_ID, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.itemChanged.connect(self._on_item_changed)
+        layout.addWidget(self.tree, 1)
+
+        row_io = QHBoxLayout()
+        btn_import = QPushButton("导入 JSON 配置")
+        btn_import.clicked.connect(self._import_json)
+        btn_export = QPushButton("导出 JSON 配置")
+        btn_export.clicked.connect(self._export_json)
+        row_io.addWidget(btn_import)
+        row_io.addWidget(btn_export)
+        layout.addLayout(row_io)
+
+    def populate_tree(self) -> None:
+        self._updating_ui = True
+        self.tree.clear()
+        self._items_by_id.clear()
+
+        bold_font = QFont()
+        bold_font.setBold(True)
+
+        for group_name, metas in self.controller.param_manager.groups().items():
+            grp_item = QTreeWidgetItem(self.tree, [group_name, "", "", ""])
+            grp_item.setFont(0, bold_font)
+            grp_item.setForeground(0, QBrush(QColor("#58A6FF")))
+            grp_item.setFlags(grp_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+
+            for meta in metas:
+                item = QTreeWidgetItem(
+                    grp_item,
+                    [
+                        meta.label,
+                        self._format_value(meta),
+                        meta.unit,
+                        f"0x{meta.param_id:02X}",
+                    ],
+                )
+                item.setData(self.COL_ID, Qt.ItemDataRole.UserRole, meta.param_id)
+                item.setToolTip(
+                    self.COL_NAME,
+                    f"{meta.name} ({meta.dtype}) Range: [{meta.min_val}, {meta.max_val}]",
+                )
+                if meta.writable:
+                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+                self._items_by_id[meta.param_id] = item
+                self._apply_dirty_style(item, meta)
+
+        self.tree.expandAll()
+        self._updating_ui = False
+
+    def _format_value(self, meta: ParamMeta) -> str:
+        if meta.dtype in ("int32", "uint32"):
+            return str(int(round(meta.edit_value)))
+        return f"{meta.edit_value:.6g}"
+
+    def _apply_dirty_style(self, item: QTreeWidgetItem, meta: ParamMeta) -> None:
+        if meta.is_dirty:
+            item.setBackground(self.COL_VALUE, QBrush(QColor("#4A3500")))
+            item.setForeground(self.COL_VALUE, QBrush(QColor("#FBBF24")))
+        else:
+            item.setBackground(self.COL_VALUE, QBrush())
+            item.setForeground(
+                self.COL_VALUE,
+                QBrush(QColor("#3FB950") if meta.synced else QColor("#E6EDF3")),
+            )
+
+    def _on_item_changed(self, item: QTreeWidgetItem, column: int) -> None:
+        if self._updating_ui or column != self.COL_VALUE:
+            return
+        pid = item.data(self.COL_ID, Qt.ItemDataRole.UserRole)
+        if pid is None:
+            return
+        meta = self.controller.param_manager.params.get(int(pid))
+        if meta is None:
+            return
+
+        self._updating_ui = True
+        try:
+            new_val = float(item.text(self.COL_VALUE).strip())
+            self.controller.param_manager.set_edit_value(meta.param_id, new_val)
+        except ValueError:
+            pass
+        item.setText(self.COL_VALUE, self._format_value(meta))
+        self._apply_dirty_style(item, meta)
+        self._updating_ui = False
+
+    def apply_param_responses(self, responses: list[ParamResponse]) -> None:
+        if not responses:
+            return
+        self._updating_ui = True
+        for resp in responses:
+            meta = self.controller.param_manager.params.get(resp.param_id)
+            item = self._items_by_id.get(resp.param_id)
+            if meta is not None and item is not None:
+                item.setText(self.COL_VALUE, self._format_value(meta))
+                self._apply_dirty_style(item, meta)
+        self._updating_ui = False
+
+    def _write_modified(self) -> None:
+        count = self.controller.write_modified_params()
+        if count == 0:
+            QMessageBox.information(self, "参数写入", "当前没有未下发的修改项。")
+
+    def _export_json(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出参数 JSON", "servo_params.json", "JSON Files (*.json)"
+        )
+        if not path:
+            return
+        self.controller.param_manager.export_json(path)
+        QMessageBox.information(self, "导出成功", f"参数已保存至:\n{path}")
+
+    def _import_json(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入参数 JSON", "", "JSON Files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            n = self.controller.param_manager.import_json(path)
+            self._updating_ui = True
+            for pid, item in self._items_by_id.items():
+                meta = self.controller.param_manager.params[pid]
+                item.setText(self.COL_VALUE, self._format_value(meta))
+                self._apply_dirty_style(item, meta)
+            self._updating_ui = False
+            QMessageBox.information(
+                self, "导入完成", f"已加载 {n} 个参数到待下发缓存，点击“写入修改项”即可同步至驱动器。"
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "导入失败", str(exc))
+
+===== FILE: tests/test_programmer_panel.py =====
+"""验证成功、失败与读操作对量产序号的影响。"""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication
+from servoscope.ui.programmer_panel import ProgrammerPanel
+
+
+def test_sequence_advances_only_verified_identity():
+    app = QApplication.instance() or QApplication([])
+    panel = ProgrammerPanel(None)
+    panel.slot.setValue(2)
+    panel._completed({"result": "失败", "action": "full"})
+    assert panel.slot.value() == 2
+    panel._completed({"result": "读取完成", "action": "read"})
+    assert panel.slot.value() == 2
+    panel._completed({"result": "成功", "action": "app", "identity": {"id": 7}})
+    assert panel.slot.value() == 2
+    panel._completed({"result": "成功", "action": "identity", "identity": {"id": 7}})
+    assert panel.slot.value() == 3
+    panel.slot.setValue(5)
+    panel.board.setText("RH-01")
+    panel._completed({"result": "成功", "action": "full", "identity": {"id": 19}})
+    assert panel.slot.value() == 1 and panel.board.text() == ""
+    panel.deleteLater()
+    app.processEvents()
+

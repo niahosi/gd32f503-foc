@@ -1,0 +1,10 @@
+# 本次 Windows x64 构建使用 Python 3.12.10；普通用户运行 exe 无需安装这些依赖。
+PySide6_Essentials==6.12.0
+shiboken6==6.12.0
+pyqtgraph==0.14.0
+pyserial==3.5
+numpy==2.5.5
+PyYAML==6.0.4
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+pytest==9.2.0

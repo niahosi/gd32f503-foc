@@ -1,0 +1,27 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "F503 J-Link 调试（WSL）",
+            "type": "cortex-debug",
+            "request": "launch",
+            "servertype": "jlink",
+            "serverpath": "${workspaceFolder}/.vscode/usbipd-attach-jlink.sh",
+            "device": "GD32F503CEO7",
+            "interface": "swd",
+            "serialNumber": "600107328",
+            "serverArgs": ["-speed", "4000"],
+            "gdbPath": "/usr/bin/gdb-multiarch",
+            "armToolchainPath": "/usr/bin",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/build/Debug/O30i_GD32F503.elf",
+            "svdFile": "${workspaceFolder}/config/debug/GD32F50x.svd",
+            "preLaunchTask": "F503：构建 Debug",
+            "runToEntryPoint": "main",
+            "liveWatch": {
+                "enabled": true,
+                "samplesPerSecond": 4
+            }
+        }
+    ]
+}

@@ -1,0 +1,89 @@
+/*********************************************************************
+*                 (c) SEGGER Microcontroller GmbH                    *
+*                      The Embedded Experts                          *
+*                         www.segger.com                             *
+**********************************************************************
+*/
+
+// 从 O30i 调试模板复制，适配 F503 的芯片、寄存器与固件路径。
+void OnProjectLoad (void) {
+  Edit.SysVar (VAR_HSS_SPEED, 1000000);
+
+  Project.SetDevice ("GD32F503CEO7");
+  Project.SetHostIF ("USB", "600107328");
+  Project.SetTargetIF ("SWD");
+  Project.SetTIFSpeed ("4 MHz");
+  Project.AddSvdFile ("$(InstallDir)/Config/CPU/Cortex-M33F.svd");
+  Project.AddSvdFile ("$(ProjectDir)/../../config/debug/GD32F50x.svd");
+
+  // 允许 Windows Ozone 通过 WSL 工程目录找到 ELF 中记录的 Linux 源码路径。
+  Project.AddPathSubstitute ("/home/jove/workspace/01-Projects/Embedded/02_O30iGD32", "$(ProjectDir)/../..");
+
+  File.Open ("$(ProjectDir)/../../build/Debug/O30i_GD32F503.elf");
+
+  // 控制目标、反馈和故障统一从 axis 观察，平台计数只用于核对时基。
+  Watch.Add ("axis.command");
+  Watch.Add ("axis.config");
+  Watch.Add ("axis.runtime");
+  Watch.Add ("axis.estimate");
+  Watch.Add ("axis.encoder.estimate");
+  Watch.Add ("axis.encoder.calibration.status");
+  Watch.Add ("axis.foc.cfg");
+  Watch.Add ("axis.foc.id_ref_a");
+  Watch.Add ("axis.foc.iq_ref_a");
+  Watch.Add ("axis.foc.id_a");
+  Watch.Add ("axis.foc.iq_a");
+  Watch.Add ("axis.foc.ud_v");
+  Watch.Add ("axis.foc.uq_v");
+  Watch.Add ("axis.foc.angle_rad");
+  Watch.Add ("axis.foc.voltage_limit_v");
+  Watch.Add ("axis.foc.limited");
+  Watch.Add ("axis.controller");
+  Watch.Add ("axis.pos_hold");
+  Watch.Add ("axis.trap_traj");
+  Watch.Add ("axis.current_sense.measurement");
+  Watch.Add ("uart_debug");
+  Watch.Add ("serial_debug");
+  Watch.Add ("app_uptime_ms");
+  Watch.Add ("app_core_clock_hz");
+  Watch.Add ("app_sampling_ready");
+  Watch.Add ("app_hardware_stop_ready");
+  Watch.Add ("app_adc_ticks");
+  Watch.Add ("app_adc_max_cycles");
+  Watch.Add ("app_guard_feeds");
+
+}
+
+void AfterTargetReset (void) {
+  _SetupTarget();
+}
+
+void AfterTargetDownload (void) {
+  _SetupTarget();
+}
+
+// 复位和下载后从 ELF 恢复 VTOR、初始栈和复位入口，确保执行 SystemInit。
+void _SetupTarget(void) {
+  unsigned int SP;
+  unsigned int PC;
+  unsigned int VectorTableAddr;
+
+  VectorTableAddr = Elf.GetBaseAddr();
+  if (VectorTableAddr == 0xFFFFFFFF) {
+    Util.Error("F503 调试错误：ELF 未找到向量表", 1);
+    return;
+  }
+  Target.WriteU32(0xE000ED08, VectorTableAddr);
+
+  SP = Target.ReadU32(VectorTableAddr);
+  if (SP != 0xFFFFFFFF) {
+    Target.SetReg("SP", SP);
+  }
+
+  PC = Elf.GetEntryPointPC();
+  if (PC != 0xFFFFFFFF) {
+    Target.SetReg("PC", PC);
+  } else {
+    Util.Error("F503 调试错误：无法设置复位入口 PC", 1);
+  }
+}

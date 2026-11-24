@@ -1,0 +1,242 @@
+{
+  "telemetry_channels": [
+    {
+      "index": 0,
+      "name": "Iq目标（未提供）",
+      "unit": "A",
+      "color": "#FF6B6B",
+      "visible": false
+    },
+    {
+      "index": 1,
+      "name": "|Iq|反馈",
+      "unit": "A",
+      "color": "#4ECDC4",
+      "visible": false
+    },
+    {
+      "index": 2,
+      "name": "Id（未提供）",
+      "unit": "A",
+      "color": "#95A5A6",
+      "visible": false
+    },
+    {
+      "index": 3,
+      "name": "速度目标（未提供）",
+      "unit": "rad/s",
+      "color": "#FFD166",
+      "visible": false
+    },
+    {
+      "index": 4,
+      "name": "实际速度",
+      "unit": "rad/s",
+      "color": "#06D6A0",
+      "visible": false
+    },
+    {
+      "index": 5,
+      "name": "目标位置",
+      "unit": "rad",
+      "color": "#A78BFA",
+      "visible": true
+    },
+    {
+      "index": 6,
+      "name": "实际位置",
+      "unit": "rad",
+      "color": "#38BDF8",
+      "visible": true
+    },
+    {
+      "index": 7,
+      "name": "母线（未提供）",
+      "unit": "V",
+      "color": "#FB923C",
+      "visible": false
+    }
+  ],
+  "parameters": [
+    {
+      "id": 22,
+      "group": "设备",
+      "name": "device_id",
+      "label": "设备 ID",
+      "type": "uint32",
+      "default": 3,
+      "min": 0,
+      "max": 255,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 27,
+      "group": "设备",
+      "name": "version",
+      "label": "固件版本",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 65535,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 26,
+      "group": "设备",
+      "name": "hand",
+      "label": "左右手（0右1左）",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 24,
+      "group": "位置",
+      "name": "zero",
+      "label": "机械记零（写1）",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 25,
+      "group": "位置",
+      "name": "direction",
+      "label": "协议方向反转",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 32,
+      "group": "限制",
+      "name": "current_limit",
+      "label": "Iq 上限",
+      "type": "float32",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "unit": "A",
+      "writable": true
+    },
+    {
+      "id": 33,
+      "group": "限制",
+      "name": "oc_time",
+      "label": "连续过流时间",
+      "type": "uint32",
+      "default": 800,
+      "min": 0,
+      "max": 65535,
+      "unit": "ms",
+      "writable": true
+    },
+    {
+      "id": 34,
+      "group": "限制",
+      "name": "velocity_limit",
+      "label": "速度上限",
+      "type": "uint32",
+      "default": 1800,
+      "min": 0,
+      "max": 1800,
+      "unit": "rad/s",
+      "writable": true
+    },
+    {
+      "id": 41,
+      "group": "位置",
+      "name": "target",
+      "label": "目标位置",
+      "type": "int32",
+      "default": 0,
+      "min": -32768,
+      "max": 32767,
+      "unit": "rad",
+      "writable": true
+    },
+    {
+      "id": 42,
+      "group": "位置",
+      "name": "position",
+      "label": "实际位置",
+      "type": "int32",
+      "default": 0,
+      "min": -32768,
+      "max": 32767,
+      "unit": "rad",
+      "writable": false
+    },
+    {
+      "id": 43,
+      "group": "反馈",
+      "name": "iq",
+      "label": "实际 |Iq|",
+      "type": "float32",
+      "default": 0,
+      "min": 0,
+      "max": 32767,
+      "unit": "mA",
+      "writable": false
+    },
+    {
+      "id": 47,
+      "group": "反馈",
+      "name": "fault",
+      "label": "原始部分故障位",
+      "type": "uint32",
+      "default": 0,
+      "min": 0,
+      "max": 65535,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 64,
+      "group": "增益",
+      "name": "pos_kp",
+      "label": "位置 P",
+      "type": "float32",
+      "default": 15,
+      "min": 0,
+      "max": 327.67,
+      "unit": "1/s",
+      "writable": true
+    },
+    {
+      "id": 65,
+      "group": "增益",
+      "name": "vel_kp",
+      "label": "速度 P",
+      "type": "float32",
+      "default": 0.004,
+      "min": 0,
+      "max": 0.032767,
+      "unit": "A/(rad/s)",
+      "writable": true
+    },
+    {
+      "id": 66,
+      "group": "增益",
+      "name": "vel_ki",
+      "label": "速度 I",
+      "type": "float32",
+      "default": 0.5,
+      "min": 0,
+      "max": 3.2767,
+      "unit": "A/rad",
+      "writable": true
+    }
+  ]
+}
