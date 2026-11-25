@@ -29,29 +29,47 @@ else()
 endif()
 set(FIRMWARE_OUTPUT_DIR "${PROJECT_SOURCE_DIR}/固件输出" CACHE PATH "分类固件输出目录")
 message(STATUS "默认电机${MOTOR_SLOT}，基础 ID=${MOTOR_DEVICE_ID}；左右手由上位机配置")
-add_subdirectory(platform/gd32f503)
+add_subdirectory(firmware/bsp/gd32f503)
 
-# 程序入口与业务代码集中在 src，公开应用接口集中在 include。
+# 程序入口与业务代码按模块组织在 firmware/app，共用分区与身份契约在 firmware/common。
 add_executable(${PROJECT_NAME}
-    src/main.c
-    src/app.cpp
-    src/encoder.cpp
-    src/current_sense.cpp
-    src/foc.cpp
-    src/rotor_calibration.cpp
-    src/axis.cpp
-    src/controller.cpp
-    src/trapezoid_trajectory.cpp
-    src/legacy_protocol.cpp
-    src/device_config.cpp
-    src/serial_transport.cpp
-    src/uart.cpp
+    firmware/app/main/main.c
+    firmware/app/main/app.cpp
+    firmware/app/main/device_config.cpp
+    firmware/app/motor/encoder.cpp
+    firmware/app/motor/current_sense.cpp
+    firmware/app/motor/foc.cpp
+    firmware/app/motor/rotor_calibration.cpp
+    firmware/app/motor/axis.cpp
+    firmware/app/motor/controller.cpp
+    firmware/app/motor/trapezoid_trajectory.cpp
+    firmware/app/comm/legacy_protocol.cpp
+    firmware/app/comm/uart.cpp
+    firmware/app/debug/debug_link.cpp
+    firmware/app/debug/rtt_debug.cpp
+    third_party/SEGGER_RTT/SEGGER_RTT.c
 )
 # 30 kHz 路径在 Debug 中也优化，保留调试信息；避免软件浮点辅助与状态机挤占采样窗口。
-set_source_files_properties(src/app.cpp src/current_sense.cpp src/foc.cpp src/rotor_calibration.cpp src/axis.cpp src/controller.cpp src/trapezoid_trajectory.cpp
+set_source_files_properties(
+    firmware/app/debug/debug_link.cpp
+    firmware/app/main/app.cpp
+    firmware/app/motor/current_sense.cpp
+    firmware/app/motor/foc.cpp
+    firmware/app/motor/rotor_calibration.cpp
+    firmware/app/motor/axis.cpp
+    firmware/app/motor/controller.cpp
+    firmware/app/motor/trapezoid_trajectory.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
-target_include_directories(${PROJECT_NAME} PRIVATE include)
+target_include_directories(${PROJECT_NAME} PRIVATE
+    firmware/common
+    firmware/app/main
+    firmware/app/config
+    firmware/app/motor
+    firmware/app/comm
+    firmware/app/debug
+    third_party/SEGGER_RTT
+)
 target_link_libraries(${PROJECT_NAME} PRIVATE gd32f503_platform m)
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
@@ -63,7 +81,7 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     VERBATIM
 )
 
-add_subdirectory(boot)
+add_subdirectory(firmware/boot)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_custom_target(firmware_package ALL

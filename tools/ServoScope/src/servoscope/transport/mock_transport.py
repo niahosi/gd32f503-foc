@@ -14,15 +14,9 @@ from .base import BaseTransport
 
 
 class MockMotorTransport(BaseTransport):
-    """Realistic discrete-time 3-loop FOC servo simulator (runs at 1kHz telemetry).
+    """通用简化电机模型；预设参数不对应当前F503或实际电机，只验证软件流程。
 
-    Features:
-      - Current loop (Id/Iq PI + RL plant dynamics)
-      - Velocity loop (PI + low-pass filtered feedback + inertia/viscous damping plant)
-      - Position loop (PD + acceleration-limited velocity command)
-      - Real-time PID parameter effect (changing Kp/Ki visibly alters overshoot/oscillation)
-      - Calibration sequence, fault injection/clearing, Flash save simulation
-      - High-speed 10kHz single-shot Trigger Scope capture simulation
+    波形来自本地RL、电流PI、机械负载模型计算，不属于实机采样或参数辨识。
     """
 
     def __init__(self, telemetry_hz: float = 1000.0, add_noise: bool = True) -> None:
@@ -79,7 +73,7 @@ class MockMotorTransport(BaseTransport):
         self._int_id = 0.0
         self._int_vel = 0.0
 
-        # Mechanical plant constants (small frameless BLDC + inertia load)
+        # 以下为演示模型常数，不是当前电机的测量结果。
         self._inertia_j = 0.00035  # kg*m^2
         self._viscous_b = 0.0006   # N*m/(rad/s)
         self._calib_timer = 0.0
@@ -457,3 +451,118 @@ class MockMotorTransport(BaseTransport):
                     samples=captured,
                 )
         return []
+
+
+class MockNativeBusTransport(BaseTransport):
+    """原生单串口虚拟总线；每个 ID 独立三环模型，仅被点名时回复。"""
+
+    def __init__(self, device_ids: list[int], add_noise: bool = False) -> None:
+        super().__init__()
+        self.motors = {i: MockMotorTransport(add_noise=add_noise) for i in device_ids}
+        self.registers = {i: {0x16: i, 0x1B: 1, 0x20: 200, 0x22: 120,
+                              0x29: 0, 0x40: 1800, 0x41: 4000, 0x42: 5000} for i in device_ids}
+        self.offline_ids: set[int] = set()
+        self.requests: list[bytes] = []
+        self._running = False
+        self._thread: threading.Thread | None = None
+        self._lock = threading.RLock()
+        for motor in self.motors.values():
+            motor.params[12] = .2
+
+    @property
+    def is_connected(self) -> bool:
+        return self._running
+
+    def connect(self) -> None:
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, name="多轴电机模型", daemon=True)
+        self._thread.start()
+
+    def disconnect(self) -> None:
+        self._running = False
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(.5)
+        self._thread = None
+
+    def set_online(self, device_id: int, online: bool) -> None:
+        with self._lock:
+            if online:
+                self.offline_ids.discard(device_id)
+            else:
+                self.offline_ids.add(device_id)
+
+    def inject_fault(self, fault_bit: int, device_id: int | None = None) -> None:
+        with self._lock:
+            for i, motor in self.motors.items():
+                if device_id is None or device_id == i:
+                    motor.inject_fault(fault_bit)
+
+    def _loop(self) -> None:
+        previous = time.perf_counter()
+        while self._running:
+            now = time.perf_counter()
+            elapsed = min(.02, now - previous)
+            previous = now
+            substeps = max(1, math.ceil(elapsed / .0001))
+            with self._lock:
+                for motor in self.motors.values():
+                    for _ in range(substeps):
+                        motor._step_physics_locked(elapsed / substeps)
+                    motor._sim_time_s += elapsed
+            time.sleep(.001)
+
+    @staticmethod
+    def _reply(device: int, cmd: int, payload: bytes) -> bytes:
+        body = bytes((len(payload) + 1, device, cmd)) + payload
+        return b"\xaa\x55" + body + bytes((sum(body) & 255,))
+
+    def send(self, data: bytes) -> None:
+        from servoscope.protocol.g491 import G491Protocol
+        if not self._running:
+            return
+        if len(data) < 6 or data[:2] != b"\x55\xaa" or len(data) != data[2] + 5 or sum(data[2:-1]) & 255 != data[-1]:
+            raise ValueError("虚拟总线收到非法帧")
+        with self._lock:
+            self.requests.append(data)
+            device, cmd = data[3:5]
+            if device == 255:
+                if not G491Protocol.is_broadcast_hand(data):
+                    raise ValueError("禁止非法广播")
+                for i in self.registers:
+                    if i not in self.offline_ids:
+                        self.registers[i][0x1A] = data[7]
+                return
+            if device not in self.motors or device in self.offline_ids:
+                return
+            motor, registers = self.motors[device], self.registers[device]
+            address = 0 if cmd == 0x30 else struct.unpack_from("<H", data, 5)[0]
+            if cmd == 0x32:
+                raw = struct.unpack_from("<H", data, 7)[0]
+                registers[address] = raw
+                if address == 0x20:
+                    motor.params[12] = raw / 1000
+                    motor.state = MotorState.CLOSED_LOOP if raw and not motor.fault else MotorState.IDLE
+                    motor.mode = ControlMode.POSITION if raw else ControlMode.DISABLED
+                elif address == 0x29:
+                    motor.target = float(raw if raw < 32768 else raw - 65536)
+                    if registers[0x20] and not motor.fault:
+                        motor.mode, motor.state = ControlMode.POSITION, MotorState.CLOSED_LOOP
+                elif address == 0x18 and raw == 1:
+                    motor._pos = motor.target = motor._pos_ref = 0.
+                elif address == 0x22:
+                    motor.params[23] = raw
+                elif address in (0x40, 0x41, 0x42):
+                    mapped, scale = {0x40: (30, 100), 0x41: (20, 1e6), 0x42: (21, 1e4)}[address]
+                    motor.params[mapped] = raw / scale
+            if cmd == 0x31:
+                value = {0x2A: round(motor._pos), 0x2B: round(abs(motor._iq) * 1000),
+                         0x2F: motor.fault}.get(address, registers.get(address, 0))
+                frame = self._reply(device, cmd, struct.pack("<HH", address, value & 65535))
+            else:
+                clamp = lambda x: max(-32768, min(32767, round(x)))
+                payload = struct.pack("<HhhhhhBB", address, clamp(motor.target), clamp(motor._pos),
+                                      clamp(abs(motor._iq) * 1000), clamp(motor._vel * 60 / math.tau),
+                                      0, 0, motor.fault & 255)
+                frame = self._reply(device, cmd, payload)
+        if self._rx_callback:
+            self._rx_callback(frame)

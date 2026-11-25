@@ -1,7 +1,5 @@
-#include "adc_config.hpp"
-#include "control_config.hpp"
 #include "foc.hpp"
-#include "pwm_config.hpp"
+#include "motor_config.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

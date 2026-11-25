@@ -4,6 +4,7 @@ import struct
 from enum import IntEnum
 
 from .base import (
+    ProtocolCapabilities,
     AckFrame,
     BaseProtocol,
     ControlMode,
@@ -27,6 +28,7 @@ class MsgId(IntEnum):
     PARAM_WRITE_REQ = 0x12
     PARAM_WRITE_RESP = 0x13
     TELEMETRY = 0x20
+    TELEMETRY_HS = 0x23
     TRIGGER_ARM_REQ = 0x21
     TRIGGER_CHUNK = 0x22
 
@@ -44,10 +46,18 @@ class DefaultBinaryProtocol(BaseProtocol):
     """
 
     name = "DefaultBinary (0xAA55 + CRC16)"
+    capabilities = ProtocolCapabilities(
+        supported_modes=frozenset(ControlMode), supports_trigger_scope=True,
+        supports_calibrate=True, supports_clear_fault=True, supports_save_flash=True,
+        supports_vbus_temp=True, supports_signed_iq=True, supports_float_position=True,
+    )
+
 
     def __init__(self) -> None:
         super().__init__()
         self._buf = bytearray()
+        self._hs_last_timestamp: int | None = None
+        self._hs_wrap_offset = 0
         # Reassembly buffer for chunked high-speed trigger scope transfer
         self._trig_expected_total = 0
         self._trig_channel = 0
@@ -57,6 +67,8 @@ class DefaultBinaryProtocol(BaseProtocol):
     def reset(self) -> None:
         super().reset()
         self._buf.clear()
+        self._hs_last_timestamp = None
+        self._hs_wrap_offset = 0
         self._trig_chunks.clear()
         self._trig_expected_total = 0
 
@@ -131,6 +143,16 @@ class DefaultBinaryProtocol(BaseProtocol):
             *channels,
         )
         return cls.pack_frame(MsgId.TELEMETRY, payload)
+
+    @classmethod
+    def encode_telemetry_hs(cls, timestamp_us: int, state: MotorState, fault: int,
+                            temperature_c: float, channels: tuple[float, ...]) -> bytes:
+        """0x23 使用 uint32 微秒计时，其余载荷字段与原 0x20 保持相同。"""
+        if len(channels) != 8:
+            raise ValueError("高速遥测需要恰好 8 个 float32 通道")
+        payload = struct.pack("<IBHf8f", timestamp_us & 0xFFFFFFFF, int(state) & 255,
+                              fault & 65535, float(temperature_c), *channels)
+        return cls.pack_frame(MsgId.TELEMETRY_HS, payload)
 
     @classmethod
     def encode_param_response(
@@ -235,14 +257,22 @@ class DefaultBinaryProtocol(BaseProtocol):
         return events
 
     def _decode_payload(self, msg_id: int, payload: bytes) -> ProtocolEvent | None:
-        if msg_id == MsgId.TELEMETRY and len(payload) == 43:
+        if msg_id in (MsgId.TELEMETRY, MsgId.TELEMETRY_HS) and len(payload) == 43:
             ts_ms, state_raw, fault, temp_c, *ch = struct.unpack("<IBHf8f", payload)
+            if msg_id == MsgId.TELEMETRY_HS:
+                # uint32 微秒约 71.6 分钟回绕，连接内展开计数以维持长时间采集单调性。
+                if self._hs_last_timestamp is not None and self._hs_last_timestamp - ts_ms > 0x80000000:
+                    self._hs_wrap_offset += 1 << 32
+                self._hs_last_timestamp = ts_ms
+                timestamp_s = (ts_ms + self._hs_wrap_offset) * 1e-6
+            else:
+                timestamp_s = ts_ms * 1e-3
             try:
                 state = MotorState(state_raw)
             except ValueError:
                 state = MotorState.FAULT
             return TelemetryFrame(
-                timestamp_s=ts_ms * 1e-3,
+                timestamp_s=timestamp_s,
                 state=state,
                 fault=fault,
                 vbus=ch[7],

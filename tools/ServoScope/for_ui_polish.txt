@@ -1,0 +1,2820 @@
+===== FILE: docs/UI_HANDOVER.md =====
+# 上位机功能与界面交接
+
+## 本次实现与运行边界
+
+本次交付为源码、自动化测试和功能界面骨架。`core/jlink_programmer.py`、`ui/programmer_panel.py` 与原有量产测试未修改；`identity_programmed` 信号仍连接顶栏 ID 选择。Windows 的 `dist/ServoScope-O30i.exe` 尚未重新打包，新增功能请从源码运行，或按现有 Windows 打包脚本重新构建。
+
+主窗口默认原生 G491/F503 协议、`config/o30i.yaml`、ID99。多路总控提供五路预设 `[3,7,11,15,19]`，允许在合法单播 ID 范围 1～254 内动态增删。群控在物理总线上逐轴发送，不能保证 MCU 同步执行。
+
+多轴 Mock 使用真实原生帧格式和五个独立三环模型，具备单轴离线注入。单轴 DefaultBinary Mock 提供有符号电流和浮点位置，用于扫频、摩擦、惯量和齿槽算法验证。DefaultBinary 和 JustFloat 线上格式没有设备 ID，实际串口只允许单轴；选择多个轴再启动 Mock 会自动切到原生虚拟总线。
+
+G491/F503 未提供的 `Id/Iq_ref/Vel_ref/Vbus/Temp` 均保留 NaN。原生协议仅支持整数 rad 位置控制，只有电流绝对值，不能进行需要有符号电流的摩擦/惯量/齿槽辨识。测试台会显示“请补充协议或切 Mock 模式”。没有提供 Kt 时只能报告 J/Kt、B/Kt；填写 Nm/A 单位的 Kt 后才转换物理惯量和阻尼。
+
+## 线程与安全约定
+
+- 单串口只有一个在途原生事务，使用 `(device_id, cmd, address)` 匹配应答。超时不重发写命令。默认应答超时 40ms，帧间节流 1.5ms；每轴连续三次超时后按 1s 探活，收到合法回包恢复。调度参数应在连接前配置。
+- 位置命令覆盖每轴未发送目标槽，并用 0x32 回复中的状态数据完成采样，不额外插入同轴查询。所有轴独立持有波形、参数、快照与超时状态。
+- `estop()` 清除全部未发送命令和目标槽，先逐轴发送 0x20=0，再逐轴读取限流。覆盖全部激活 ID，包括未参与轮询的轴。已发送事务最多等待当前超时后处理停机。软件停机依赖串口与固件响应。
+- 0xFF 只能保存左右手 0x1A，广播不等待应答并暂停自动轮询。修改手别后位置、恢复限流和其他写入受复位重连保护。每轴限流恢复只使用当前连接中读取过的合法非零值，复位协议清除记忆。
+- `ServoController` 状态受 `state_lock`（RLock）保护。通过 `get_snapshot/get_snapshots/get_active_ids/get_axis_buffers/get_comparison_data` 读取界面数据；快照和统计为副本。直接遍历/修改 `axes`、`AxisContext`、`ParamManager` 时应持有 `state_lock`。不要直接修改 `focused_id`，应调用 `set_focused_axis()`。
+- 波形缓冲内部加锁，`get_all/get_window` 返回 NumPy 副本，允许绘图线程或分析线程读取。ParamManager 本身不提供并发事务，参数编辑/导出应在控制器状态锁内完成。
+- `connect/disconnect/set_protocol` 属于生命周期操作，应由同一 UI/管理线程调用；不要在串口回调中调用。持有 `state_lock` 时不得等待线程退出或调用扫描，以避免锁顺序倒置。
+- `scan_bus()` 是阻塞接口，在后台线程调用；扫描独占总线，期间暂停常规轮询，停机队列可以抢在下一个扫描候选前执行；结束或异常后恢复监听集合。并发扫描会报错。
+- 每个 ServoTestRunner 同时只运行一个测试。`start()` 启动后台线程，`run*()` 为阻塞接口；不要在 GUI 线程调用后者。`on_progress` 在工作线程执行，UI 使用 Qt Signal 转发。
+- 测试持续检查故障、遥测新鲜度、峰值电流及位置跟随误差，并检查两次护栏检查间新增的所有采样点。取消、全局停机、掉线、越限或运行异常中止测试。开始测试前应连接并确认轴在线；测试不会自行恢复限流。
+- 自动测试完成也会请求停机；开始下一项实机测试前需显式恢复限流。原生轴按现有安全语义恢复旧目标，操作时需确认机械空间。
+- UI 只能配置参数、绑定接口、轮询结果和渲染。不得向 ui/ 移入协议编码、总线调度、数学分析或测试状态机。
+
+## 公开 API 清单
+
+下列签名依据本次源码生成，默认值以代码为准。公开属性中对象引用均不可替换，除特别说明外应通过方法操作。
+
+### ServoController
+
+公开运行属性：`axes: dict[int, AxisContext]`、`focused_id: int`、`signal_gen: ExcitationGenerator`、`protocol: BaseProtocol`、`transport: BaseTransport | None`、`request_timeout_s: float=0.04`、`min_frame_interval_s: float=0.0015`、`offline_probe_interval_s: float=1.0`、`estop_epoch: int`（只读停机代数）。
+
+`device_id` 可写，为焦点轴的兼容代理；断开且只有一轴时赋新 ID 会替换单轴集合。`ring_buffer/param_manager` 只读代理到焦点轴。`state_lock` 为锁对象；`is_connected/is_mock` 为布尔属性。
+
+```python
+__init__(param_manager: ParamManager | None=None) -> None
+@property state_lock()
+@property device_id() -> int
+@setter device_id(value: int) -> None
+@property ring_buffer() -> TelemetryRingBuffer
+@property param_manager() -> ParamManager
+add_axis(device_id: int) -> None
+remove_axis(device_id: int) -> None
+set_active_ids(ids: list[int]) -> None
+set_axis_enabled(device_id: int, enabled: bool) -> None
+set_focused_axis(device_id: int) -> None
+get_active_ids() -> list[int]
+get_axis_buffers() -> dict[int, TelemetryRingBuffer]
+@property is_connected() -> bool
+@property is_mock() -> bool
+set_protocol(key: str) -> None
+connect_serial(port: str, baudrate: int) -> None
+connect_mock(telemetry_hz: float=1000.0, add_noise: bool=True, active_ids: list[int] | None=None, native: bool=False) -> None
+disconnect() -> None
+send_raw(data: bytes) -> None
+scan_bus(candidate_ids: list[int], timeout_s: float=0.05) -> list[int]
+estop() -> None
+enable_motor(device_id: int | None=None) -> None
+calibrate_motor() -> None
+clear_fault() -> None
+save_flash() -> None
+set_control_target(mode: ControlMode, target: float, device_id: int | None=None) -> bool
+read_param(param_id: int, device_id: int | None=None) -> None
+read_all_params() -> None
+set_hand(hand: int, broadcast: bool=False) -> None
+write_param(param_id: int, value: float) -> None
+write_modified_params() -> int
+arm_trigger_scope(channel_index: int, edge: TriggerEdge, threshold: float, sample_count: int=512) -> None
+start_excitation(mode: ControlMode, config: SignalConfig, device_ids: list[int] | None=None) -> None
+stop_excitation() -> None
+get_snapshot(device_id: int | None=None) -> DeviceSnapshot
+set_multi_targets(targets: dict[int, float], mode: ControlMode=ControlMode.POSITION) -> None
+enable_all_axes() -> None
+zero_all_targets() -> None
+stop_axis(device_id: int) -> None
+zero_position() -> None
+start_param_identification() -> None
+start_cogging_calibration() -> None
+trajectory_move(target_pos: float, max_vel: float, max_accel: float) -> None
+drain_logs() -> list[tuple[str, str]]
+drain_param_updates() -> list[ParamResponse]
+drain_trigger_captures() -> list[TriggerCaptureFrame]
+get_snapshots() -> dict[int, DeviceSnapshot]
+get_comparison_data(dimension: str, device_ids: list[int], window_s: float=5.0) -> dict
+```
+
+### AxisContext
+
+| 属性 | 类型 | 初始值 |
+| --- | --- | --- |
+| `device_id` | `int` | `构造时必填` |
+| `param_manager` | `ParamManager` | `构造时必填` |
+| `ring_buffer` | `TelemetryRingBuffer` | `field(default_factory=TelemetryRingBuffer)` |
+| `enabled` | `bool` | `True` |
+| `online` | `bool` | `False` |
+| `snapshot` | `DeviceSnapshot` | `field(default_factory=DeviceSnapshot)` |
+| `latest_channels` | `tuple[float, ...]` | `(float('nan'),) * 8` |
+| `timeout_streak` | `int` | `0` |
+| `next_probe_time` | `float` | `0.0` |
+| `latest_target` | `bytes | None` | `None` |
+| `last_reply` | `float` | `0.0` |
+| `rx_hz` | `float` | `0.0` |
+
+`enabled` 只决定自动轮询；不阻止明确的单轴命令，也不排除全局停机。`snapshot` 是内部遥测基础快照，连接、统计、时效与手别锁等动态字段应通过 `get_snapshot(id)` 获取。`latest_target` 为尚未发送的位置请求 bytes，最多一条。`last_reply/next_probe_time` 使用 perf_counter 单调时钟；ring_buffer 时间为协议时间基准。
+
+数据类构造参数为上表各字段；未给默认值的字段必填。
+
+### DeviceSnapshot
+
+| 属性 | 类型 | 初始值 |
+| --- | --- | --- |
+| `connected` | `bool` | `False` |
+| `is_mock` | `bool` | `False` |
+| `state` | `MotorState` | `MotorState.IDLE` |
+| `fault` | `int` | `0` |
+| `vbus` | `float` | `float('nan')` |
+| `temperature_c` | `float` | `float('nan')` |
+| `rx_hz` | `float` | `0.0` |
+| `stats` | `ProtocolStats | None` | `None` |
+| `reply_age_s` | `float` | `float('inf')` |
+| `hand_restart_required` | `bool` | `False` |
+| `hand_broadcast` | `bool` | `False` |
+| `device_id` | `int` | `0` |
+| `online` | `bool` | `False` |
+| `latest_channels` | `tuple[float, ...]` | `(float('nan'),) * 8` |
+
+数据类构造参数为上表各字段；未给默认值的字段必填。
+
+### ServoTestRunner
+
+公开属性：`controller`（控制器引用）、`on_progress(progress_0_to_1, status_text)`（回调）、`result: TestResult | None`（最近结果）、`results: list[TestResult]`（报告历史）、`running: bool`（运行状态）。UI 读取完成状态后再导出结果；同一控制器避免同时启动多个 Runner。
+
+```python
+__init__(controller, on_progress=None) -> None
+cancel() -> None
+join(timeout: float | None=None) -> bool
+start(test: str, config) -> threading.Thread
+run(test: str, config) -> TestResult
+run_step(config: StepTestConfig) -> TestResult
+run_endurance(config: EnduranceConfig) -> TestResult
+run_bode(config: BodeTestConfig) -> TestResult
+run_identification(config: IdentificationConfig) -> TestResult
+analyze_recent(kind: str, device_ids: list[int] | None=None, window_s: float=10.0, torque_constant: float | None=None, datasets=None) -> TestResult
+export_markdown_report(path) -> None
+```
+
+## 算法与结果约定
+
+- `StepTestConfig/EnduranceConfig/BodeTestConfig/IdentificationConfig` 与 `SafetyLimits` 是纯 dataclass。测试失败和取消以 `TestResult(passed=False, status=原因)` 返回；能力校验在运动命令前完成。`axes` 字典以设备 ID 为键，保存指标、每轮数据和判定。
+- 阶跃测试使用指令幅值计算超调、10%～90% 上升时间和 ±2% 调节带，同时输出端点误差、Peak/RMS 电流。往复重复定位分别统计 A/B 端点，避免把两个端点的差异混成重复精度。
+- FFT 先过滤 NaN、按时间排序去重，再插值到均匀时间网格；只有主机轮询采样，不能验证电流环高频纹波。全 NaN、采样不足、无阶跃等输入抛中文 ValueError。
+- 锁相正弦拟合同时去除直流与线性漂移；Bode 输出相对首个低频点的 -3.0103dB 带宽，在未扫到交点时为 None。主机激励更新率 50Hz，测试频点限制在 20Hz 以下，并检查实际采样间隔。相位为各点主值，没有虚构未测带宽。
+- 摩擦模型为 Iq = B/Kt·速度 + Ic·sign(速度) + 偏置；惯量模型另包含 J/Kt·角加速度，提供 R² 并拒绝秩不足。实时摩擦使用四档正反速度稳态段；离线摩擦取低加速度样本，需审查其准稳态假设。
+- 齿槽按机械角度分箱，输出去均值脉动的峰峰值、RMS、完整空间阶次谱及主阶次。需覆盖约一机械周且至少 75% 分箱有效；整数 rad 原生角度不能可靠辨识齿槽阶次。1x、2x 或极槽阶次只表示谱线，不能单凭谱线认定机械故障。
+- `export_multi_axis_csv` 使用各轴时间戳并集对齐，未在该时刻采样的单元格为 NaN，不制造同步采样。C11 参数头文件导出当前编辑值、合法宏名和数值后缀，不替用户把物理量换算为 MCU 寄存器原始值。
+
+## 冒烟测试控件契约
+
+命令：`QT_QPA_PLATFORM=offscreen python -m servoscope --smoke-test /绝对路径/冒烟.json`。无需串口和 J-Link，生成同名 PNG 与 JSON，随后退出。Windows 可不设 QT_QPA_PLATFORM。
+
+| 窗口属性 / 接口 | JSON 字段 / 约束 |
+| --- | --- |
+| `controller.protocol.name` | `protocol` |
+| `controller.param_manager.params/channels` | `parameters/channels`（默认 15/8） |
+| `controller.is_connected` | `connected`（默认 false） |
+| `control_panel.current_mode()` | `mode`（默认位置 4） |
+| `control_panel.combo_mode.count()` | `position_only`（默认两个选项） |
+| `control_panel.chk_live_send.isChecked()` | `live_send`（默认 false） |
+| `main_tabs.count()/widget()/tabText()` | `main_tabs` 共四页，顺序固定 |
+| `programmer_panel` | `jlink_panel` 要求是第四页 widget(3) |
+| `multi_axis_panel` | `multi_axis_panel` 要求是第二页 widget(1) |
+| `servo_test_panel` | `servo_test_panel` 要求是第三页 widget(2) |
+| `spin_device_id.value()` | `default_device_id`（默认 99） |
+| `programmer_panel.exe.text()` | `jlink_path` |
+| `programmer_panel.firmware.text()` | `firmware_folder` |
+| `control_panel.chk_hand_broadcast.isChecked()` | `broadcast_hand_default`（默认 true） |
+
+保留 `programmer_panel.identity_programmed -> spin_device_id.setValue` 绑定。新增 `combo_focus` 切换精调焦点；`multi_axis_panel.focus_requested(int)` 用于跳转精调；`scope_widget.active_dataset()` 提供当前暂停/导入数据，`scope_widget.set_track("position"/"velocity"/"current"/"all")` 预留分轨接口。
+
+## 界面文件职责
+
+| 文件 | 职责 |
+| --- | --- |
+| `__init__.py` | 导出窗口与既有主题。 |
+| `control_panel.py` | 单轴模式/目标/驱动命令及激励配置，按协议能力显示可用控件。 |
+| `main_window.py` | 四主分页、连接入口、焦点轴、全局空格停机、40Hz UI 刷新、量产信号绑定。 |
+| `multi_axis_panel.py` | 节点表、预设、后台扫描按钮、群控绑定、选轴与比较曲线；不执行数学分析。 |
+| `param_panel.py` | 参数树编辑与导入导出入口，包括 C11 头文件。 |
+| `programmer_panel.py` | 既有量产烧录操作和独立 QThread 生命周期；完整保留，不迁移进测试引擎。 |
+| `scope_widget.py` | 波形渲染、游标、分轨入口、FFT/阶跃结果展示、CSV 文件对话框；算法调用 core。 |
+| `servo_test_panel.py` | 四个测试子页、能力按钮、配置 dataclass、进度信号、离线数据绑定及报告导出。 |
+| `terminal_panel.py` | 日志与原始终端输入入口，原生安全验证仍在控制器。 |
+| `theme.py` | 既有统一视觉主题；本次未新增复杂样式。 |
+
+## 验证与复现
+
+在 ServoScope 目录执行：
+
+```bash
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -v
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m servoscope --smoke-test /tmp/ServoScope冒烟.json
+```
+
+测试覆盖原有协议/烧录/串口生命周期、五轴全在线、写目标捎带状态、逐轴限流记忆、离线退避恢复、全轴停机、扫描、NaN 分析、已知模型拟合、空间阶次、测试引擎端到端、取消/护栏和四分页冒烟。没有连接真实电机或 J-Link 执行本次联调，没有验证 Windows 新版 EXE。
+
+本次 Linux / Python 3.12.3 验证结果：`pytest -v` 共 **59 项全部通过**，包括原有 32 项与新增 27 项；独立进程从工程外目录启动冒烟测试成功，保留原 JSON 字段并验证四主分页、默认 ID99 和 15 项原生参数。
+
+## RTT 高速通道交接
+
+本次新增 `transport/rtt_transport.py`，提供 `JLinkRttTransport` 和 `TcpRttTransport`，均继承 BaseTransport 并从 `servoscope.transport` 导出。该模块不在导入时加载 pylink：TCP、串口、Mock 和其他功能无需该包；J-Link 直连时缺包会提示安装 `pylink-square>=1.2.0`。requirements.txt 与 pyproject.toml 已声明此依赖。真实直连还需安装 SEGGER J-Link 软件提供的 DLL / 共享库。
+
+### 控制器新增接口
+
+```python
+@property
+is_rtt() -> bool
+
+@property
+transport_mode() -> str
+
+connect_rtt(
+    mode: str = "jlink", *,
+    chip_name: str = "GD32F503CE", speed_khz: int = 4000,
+    serial_no: str = "", up_channel: int = 1, down_channel: int = 1,
+    rtt_address: int | None = None,
+    host: str = "127.0.0.1", port: int = 19021,
+    sample_rate_hz: float | None = None,
+) -> None
+```
+
+`transport_mode` 为只读动态属性，返回 `disconnected / serial / rtt_jlink / rtt_tcp / mock`；异常掉线后即时返回 disconnected，不依赖 UI 定时刷新修正状态。`is_rtt` 只在有效 RTT 连接期间为 True。
+
+`connect_rtt/disconnect` 仍属于生命周期操作，由同一个 UI/管理线程调用；不得持有 state_lock 等待接收线程退出。RTT 连接不会切换当前协议：G491 复用原有 TDMA 调度、读参数与广播/限流保护；DefaultBinary/JustFloat 不自动发送查询或读取参数，只被动接收固件推流。后两种格式没有设备 ID，连接前需仅保留一个轴。
+
+连接前清空旧的会话状态和波形，焦点轴缓冲替换为 200000 点；UI 不应缓存 ring_buffer 引用，每次通过 controller.ring_buffer 或 get_axis_buffers() 获取。按 20kHz 采样可保留约 10 秒。收到回包的在线新鲜度仍按主机单调时钟计算，与波形采样时间轴分开。
+
+`sample_rate_hz=None` 不覆盖 JustFloat 现有采样率；传入正数应用该采样率，传入 0 明确选择主机收包时间。协议 reset 清除帧索引。采样率必须与固件实际输出一致；固定采样率合成时间轴无法检测无序号的固件丢样，不代表实测 MCU 时间。
+
+### 传输层 API 与线程约定
+
+```python
+JLinkRttTransport(
+    chip_name="GD32F503CE", interface="SWD", speed_khz=4000,
+    serial_no="", up_channel=1, down_channel=1, rtt_address=None,
+    reset_on_connect=False, poll_interval_s=0.001, read_chunk_size=4096,
+    *, jlink_factory=None, ready_timeout_s=2.0, write_timeout_s=1.0,
+)
+TcpRttTransport(host="127.0.0.1", port=19021, timeout=0.05)
+```
+
+两个传输类均实现 `connect()/send(data: bytes)/disconnect()` 及只读 `is_connected`，并沿用 BaseTransport.set_callbacks(on_rx, on_error)。构造参数在连接前验证；配置在连接期间不得直接修改。
+
+- 每条连接只有一个守护 RX 线程。有数据立即交给协议解析，不经 Qt 信号逐帧推送；UI 保持 40Hz 轮询。
+- J-Link 的读、写、停止和关闭共用 I/O 锁；完整 send 另有发送锁，防止多线程分块发送时交错帧。回调不持有这些锁。RTT Down 部分写入时仅继续未写尾部，不重发已成功写入的字节；持续无进展达到 write_timeout_s 时关闭连接并提示错误。
+- disconnect 设置停止事件后释放探针或 shutdown/close socket，再 join 接收线程；不在接收线程中 join 自己。J-Link 非阻塞读与关闭通过 I/O 锁串行；TCP shutdown 唤醒 recv。函数返回时外部调用的接收线程已退出。错误路径同样先释放资源，再通知 on_error；没有自动重连或整条命令重发。
+- `jlink_factory` 接收无参工厂，可注入 SDK 替身进行单元测试，不需要安装 pylink 或连接硬件。
+- 直连默认不显式调用 reset/halt/go。已核对 [PyLink 官方接口](https://pylink.readthedocs.io/en/latest/pylink.html)：实际 connect 不提供 reset 关键字，因此使用 `connect(chip_name, speed=...)`；只有传输构造显式设置 reset_on_connect=True 时才调用 `reset(halt=False)`。若注入适配器支持 reset 关键字，则直接传该标志。UI 和控制器不开放自动复位，始终使用 False。
+- RTT 控制块最多等待默认 2 秒，并检查配置的 Up/Down 通道存在；失败时尝试 rtt_stop，且无论 stop 是否异常都尝试 close。连接失败通过异常返回，运行中读写/对端关闭通过 on_error 通知。
+- 直连独占物理探针；多探针填写序列号。Ozone 已占用探针时改用它提供的 RTT TCP 服务，不能让两个程序同时直连同一探针。TCP 服务的实际 RTT 通道由服务端选择，UI 中 Up/Down 和控制块地址仅适用于直连。
+
+### 高速数据格式
+
+`JustFloatProtocol(expected_channels=8, sample_rate_hz=None)` 兼容原构造。正采样率下，第 k 个有效帧的时间为 k/Fs，第一帧为 0；同一批接收的 1000 帧也保持 50μs 间隔（Fs=20000）。默认 None 保留 perf_counter 主机时间。
+
+DefaultBinary 保持原 `MsgId.TELEMETRY=0x20` 和毫秒编码不变。新增 `MsgId.TELEMETRY_HS=0x23` 与 `encode_telemetry_hs(timestamp_us, state, fault, temperature_c, channels)`；解码使用微秒单位，连接内展开 uint32 回绕，reset 清除回绕状态。
+
+载荷仍为小端 `<IBHf8f`，43 字节：uint32 时间戳、uint8 状态、uint16 故障、float32 温度和 8 个 float32 通道。含头、消息号、长度和 CRC16 的完整帧为 49 字节。不要将 0x20 的毫秒和 0x23 的微秒计数混作同一物理时间基准；连续波形应由固件选择一种统一时基。
+
+本次只实现上位机，未修改 MCU 固件。实际固件需初始化 RTT 控制块、对应通道，并输出所选择的协议字节流；原生串口固件不会因切换连接入口自动获得 RTT 功能。
+
+### 新增 UI 控件契约
+
+仍默认串口入口、g491 协议、ID99、四主分页和原有 smoke-test JSON 字段。RTT 配置条默认折叠，展开后操作；没有增加复杂 QSS。
+
+| 控件属性 | 用途与默认值 |
+| --- | --- |
+| `rtt_group` / `rtt_options` | 可折叠配置条；默认不勾选、不连接 |
+| `combo_rtt_mode` | jlink / tcp；默认 jlink |
+| `combo_rtt_chip` | 可编辑；默认 GD32F503CE，预设 STM32G491KC、Cortex-M4 |
+| `spin_rtt_speed` | 默认 4000 kHz |
+| `edit_rtt_serial` | 留空自动选择单探针 |
+| `spin_rtt_up` / `spin_rtt_down` | 默认均为 1 |
+| `edit_rtt_address` | 默认空；支持 0x20000000 等整数字符串 |
+| `edit_rtt_host` / `spin_rtt_port` | 127.0.0.1 / 19021 |
+| `spin_rtt_sample_rate` | 默认 20000Hz；0 表示主机时间，只影响 JustFloat |
+| `btn_rtt_connect` | 连接 RTT / 断开 RTT |
+
+新增 `_toggle_rtt_connect` 只负责收集控件值和调用控制器；`_sync_rtt_controls` 处理连接状态与模式对应的控件可用性。RTT 连接前检查 programmer_panel.busy，烧录时提示并拒绝连接。ProgrammerPanel 原有的 controller.disconnect() 会同步释放 RTT，量产代码与 identity_programmed 信号保持原样。
+
+### RTT 验证范围
+
+`tests/test_rtt_transport.py` 通过模拟探针验证热挂载、实际 SDK 签名适配、搜块失败回滚、分块吞吐、部分写入、无进展超时、各阶段异常及探针释放；通过本机真实 TCP socket 验证双向收发、EOF 和接收线程退出。另覆盖批量 JustFloat/FFT、0x23 编解码与回绕、控制器被动流和原生多轴 RTT 生命周期、UI 默认值与烧录互斥。未连接真实探针或目标电机，未重新打包 Windows EXE。
+
+RTT 关闭时控制器先发出停止信号并释放 RTT 资源，以唤醒等待 Down 缓冲空间的发送，再完整 join 原生轮询线程；避免仅等待固定超时后丢失仍活跃的线程引用。RX 吞吐显示按每批实际帧数与批间接收时间估算，不将同批多帧的零时间差误算为 MHz 级速率。
+
+本次 RTT 验收结果：`QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -v` 共 **87 项全部通过**（保留原有 59 项，新增 RTT 28 项）。指定 `--smoke-test /tmp/ServoScope冒烟.json` 命令退出码 0，JSON 和 PNG 均生成；原有字段、默认 g491、ID99、15 项参数、8 个通道和四分页顺序保持一致。J-Link 量产模块及其既有测试文件未修改。验收环境未安装 pylink-square，直接探针操作由 Mock 验证，TCP 由真实本机 socket 回环验证。
+
+===== FILE: src/servoscope/main.py =====
+from __future__ import annotations
+
+import sys
+import json
+from pathlib import Path
+from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtWidgets import QApplication
+
+from servoscope.ui import DARK_STYLESHEET, MainWindow
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("ServoScope")
+    app.setStyleSheet(DARK_STYLESHEET)
+
+    window = MainWindow()
+    window.show()
+    # 打包后自动验证界面和配置资源，不连接串口、不发送运动命令。
+    if "--smoke-test" in sys.argv:
+        output = Path(sys.argv[sys.argv.index("--smoke-test") + 1])
+        def finish():
+            output.parent.mkdir(parents=True, exist_ok=True)
+            window.grab().save(str(output.with_suffix(".png")))
+            output.write_text(json.dumps({
+                "protocol": window.controller.protocol.name,
+                "parameters": len(window.controller.param_manager.params),
+                "channels": len(window.controller.param_manager.channels),
+                "connected": window.controller.is_connected,
+                "mode": int(window.control_panel.current_mode()),
+                "position_only": window.control_panel.combo_mode.count() == 2,
+                "live_send": window.control_panel.chk_live_send.isChecked(),
+                "jlink_panel": (window.main_tabs.count() == 4 and
+                    window.main_tabs.widget(3) is window.programmer_panel),
+                "main_tabs": [window.main_tabs.tabText(i) for i in range(window.main_tabs.count())],
+                "multi_axis_panel": window.main_tabs.widget(1) is window.multi_axis_panel,
+                "servo_test_panel": window.main_tabs.widget(2) is window.servo_test_panel,
+                "default_device_id": window.spin_device_id.value(),
+                "jlink_path": window.programmer_panel.exe.text(),
+                "firmware_folder": window.programmer_panel.firmware.text(),
+                "broadcast_hand_default": window.control_panel.chk_hand_broadcast.isChecked(),
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            window.close()
+        QTimer.singleShot(500, finish)
+    result = app.exec()
+    # 在 QApplication 释放前销毁窗口，避免图表与新增子窗口在退出时交错析构。
+    app.removeEventFilter(window)
+    window.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+===== FILE: src/servoscope/ui/control_panel.py =====
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from servoscope.core import ServoController, SignalConfig, WaveformType
+from servoscope.protocol import ControlMode
+
+
+class ControlPanel(QWidget):
+    """Left dock panel: mode selector, target setpoint controls, calibration, and signal generator."""
+
+    MODE_ITEMS = [
+        ("停机（电流上限归零）", ControlMode.DISABLED, "", (0.0, 0.0)),
+        ("位置三环", ControlMode.POSITION, "rad", (-32768.0, 32767.0)),
+    ]
+
+    def __init__(self, controller: ServoController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self._slider_scale = 1.0
+        self._syncing_slider = False
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(8)
+
+        # --- 1. Mode & Target Group ---
+        grp_ctrl = QGroupBox("运动控制 (Motion Control)")
+        v_ctrl = QVBoxLayout(grp_ctrl)
+
+        self.combo_mode = QComboBox()
+        for label, mode, _unit, _rng in self.MODE_ITEMS:
+            self.combo_mode.addItem(label, mode)
+        self.combo_mode.setCurrentIndex(1)  # Default to Velocity for fast testing
+        self.combo_mode.currentIndexChanged.connect(self._on_mode_changed)
+        v_ctrl.addWidget(QLabel("控制模式:"))
+        v_ctrl.addWidget(self.combo_mode)
+
+        row_target = QHBoxLayout()
+        self.spin_target = QDoubleSpinBox()
+        self.spin_target.setDecimals(0)
+        self.spin_target.setRange(-100.0, 100.0)
+        self.spin_target.setSingleStep(1.0)
+        self.spin_target.valueChanged.connect(self._on_spin_changed)
+
+        self.lbl_unit = QLabel("rad/s")
+        self.lbl_unit.setFixedWidth(42)
+        row_target.addWidget(self.spin_target, 1)
+        row_target.addWidget(self.lbl_unit)
+        v_ctrl.addWidget(QLabel("目标设定值:"))
+        v_ctrl.addLayout(row_target)
+
+        self.slider_target = QSlider(Qt.Orientation.Horizontal)
+        self.slider_target.setRange(-10000, 10000)
+        self.slider_target.valueChanged.connect(self._on_slider_changed)
+        v_ctrl.addWidget(self.slider_target)
+
+        self.chk_live_send = QCheckBox("拖动/调节时实时下发")
+        self.chk_live_send.setChecked(False)
+        v_ctrl.addWidget(self.chk_live_send)
+
+        # Quick nudge buttons
+        grid_nudge = QGridLayout()
+        nudges = [("-10", -10.0), ("-1", -1.0), ("清零", 0.0), ("+1", 1.0), ("+10", 10.0)]
+        for col, (text, delta) in enumerate(nudges):
+            btn = QPushButton(text)
+            if delta == 0.0:
+                btn.clicked.connect(lambda _chk=False: self._set_target_value(0.0, send=True))
+            else:
+                btn.clicked.connect(
+                    lambda _chk=False, d=delta: self._set_target_value(
+                        self.spin_target.value() + d, send=True
+                    )
+                )
+            grid_nudge.addWidget(btn, 0, col)
+        v_ctrl.addLayout(grid_nudge)
+
+        self.btn_send_target = QPushButton("下发位置目标")
+        self.btn_send_target.setObjectName("primaryBtn")
+        self.btn_send_target.clicked.connect(self._send_current_target)
+        v_ctrl.addWidget(self.btn_send_target)
+
+        layout.addWidget(grp_ctrl)
+
+        # --- 2. System Actions ---
+        grp_sys = QGroupBox("驱动器指令 (Drive Actions)")
+        grid_sys = QGridLayout(grp_sys)
+
+        btn_enable = QPushButton("恢复限流")
+        btn_enable.setToolTip("恢复停机前读取到的非零限流；旧位置目标仍然有效。")
+        btn_enable.setObjectName("successBtn")
+        btn_enable.clicked.connect(lambda: self.controller.enable_motor())
+
+        self.btn_calib = btn_calib = QPushButton("重新校准")
+        btn_calib.clicked.connect(self.controller.calibrate_motor)
+        btn_calib.setEnabled(False)
+        btn_calib.setToolTip("固件上电自动校准；原生串口没有手动校准命令。")
+
+        self.btn_clear_fault = btn_clear_fault = QPushButton("清故障（Ozone）")
+        btn_clear_fault.clicked.connect(self.controller.clear_fault)
+        btn_clear_fault.setEnabled(False)
+        btn_clear_fault.setToolTip("请在 Ozone 停机并设置 axis.command.clear_errors=true。")
+
+        self.btn_mock_fault = QPushButton("Mock 注入过流故障")
+        self.btn_mock_fault.clicked.connect(self._inject_mock_fault)
+        self.btn_mock_fault.setVisible(False)
+
+        grid_sys.addWidget(btn_enable, 0, 0)
+        grid_sys.addWidget(btn_calib, 0, 1)
+        grid_sys.addWidget(btn_clear_fault, 1, 0)
+        grid_sys.addWidget(self.btn_mock_fault, 1, 1)
+        self.combo_hand = QComboBox()
+        self.combo_hand.addItem("右手", 0)
+        self.combo_hand.addItem("左手", 1)
+        self.btn_hand = QPushButton("保存左右手")
+        self.btn_hand.setToolTip("写入 Flash 后停机，复位电机后按新 ID 重连；不改变电机转向。")
+        self.chk_hand_broadcast = QCheckBox("广播本总线全部电机（取消则只配置当前 ID）")
+        self.chk_hand_broadcast.setChecked(True)
+        self.chk_hand_broadcast.setToolTip("广播不回包，保存后统一复位，再按新 ID 分别读取验证。")
+        self.btn_hand.clicked.connect(lambda: self.controller.set_hand(
+            self.combo_hand.currentData(), self.chk_hand_broadcast.isChecked()))
+        grid_sys.addWidget(self.combo_hand, 2, 0)
+        grid_sys.addWidget(self.btn_hand, 2, 1)
+        grid_sys.addWidget(self.chk_hand_broadcast, 3, 0, 1, 2)
+        layout.addWidget(grp_sys)
+
+        # --- 3. Excitation Generator ---
+        grp_sig = QGroupBox("调参激励发生器 (Excitation)")
+        form = QFormLayout(grp_sig)
+
+        self.combo_wave = QComboBox()
+        self.combo_wave.addItem("单次阶跃 (Step)", WaveformType.STEP)
+        self.combo_wave.addItem("周期方波 (Square)", WaveformType.SQUARE)
+        self.combo_wave.addItem("正弦", WaveformType.SINE)
+        self.combo_wave.addItem("三角斜坡", WaveformType.RAMP)
+        self.combo_wave.addItem("扫频正弦", WaveformType.CHIRP)
+        self.combo_wave.setCurrentIndex(1)
+
+        self.spin_amp = QDoubleSpinBox()
+        self.spin_amp.setRange(0.001, 500.0)
+        self.spin_amp.setDecimals(0)
+        self.spin_amp.setValue(5.0)
+
+        self.spin_offset = QDoubleSpinBox()
+        self.spin_offset.setRange(-500.0, 500.0)
+        self.spin_offset.setDecimals(0)
+        self.spin_offset.setValue(0.0)
+
+        self.spin_freq = QDoubleSpinBox()
+        self.spin_freq.setRange(0.05, 20.0)
+        self.spin_freq.setDecimals(2)
+        self.spin_freq.setSingleStep(0.1)
+        self.spin_freq.setValue(0.5)
+
+        form.addRow("波形类型:", self.combo_wave)
+        form.addRow("幅值:", self.spin_amp)
+        form.addRow("偏置:", self.spin_offset)
+        form.addRow("频率 (Hz):", self.spin_freq)
+        self.spin_end_freq = QDoubleSpinBox()
+        self.spin_end_freq.setRange(.01, 20)
+        self.spin_end_freq.setValue(10)
+        self.spin_duration = QDoubleSpinBox()
+        self.spin_duration.setRange(.1, 3600)
+        self.spin_duration.setValue(10)
+        self.chk_log_chirp = QCheckBox("对数扫频")
+        form.addRow("终频Hz:", self.spin_end_freq)
+        form.addRow("扫频时长s:", self.spin_duration)
+        form.addRow(self.chk_log_chirp)
+
+        row_sig_btn = QHBoxLayout()
+        self.btn_sig_start = QPushButton("启动激励")
+        self.btn_sig_start.setObjectName("primaryBtn")
+        self.btn_sig_start.clicked.connect(self._start_excitation)
+
+        self.btn_sig_stop = QPushButton("停止更新")
+        self.btn_sig_stop.setToolTip("停止目标更新，电机保持最后一个位置目标。")
+        self.btn_sig_stop.clicked.connect(self._stop_excitation)
+
+        row_sig_btn.addWidget(self.btn_sig_start)
+        row_sig_btn.addWidget(self.btn_sig_stop)
+        form.addRow(row_sig_btn)
+
+        layout.addWidget(grp_sig)
+        layout.addStretch(1)
+
+        self._on_mode_changed(self.combo_mode.currentIndex())
+
+    def current_mode(self) -> ControlMode:
+        return self.combo_mode.currentData()
+
+    def set_mock_mode_visible(self, is_mock: bool) -> None:
+        self.btn_mock_fault.setEnabled(is_mock)
+
+    def _on_mode_changed(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self.MODE_ITEMS):
+            return
+        _label, _mode, unit, (lo, hi) = self.MODE_ITEMS[idx]
+        self.lbl_unit.setText(unit)
+        self._syncing_slider = True
+        self.spin_target.setRange(lo, hi)
+        self.slider_target.setRange(int(lo * self._slider_scale), int(hi * self._slider_scale))
+        self.spin_target.setValue(0.0)
+        self.slider_target.setValue(0)
+        self._syncing_slider = False
+
+    def _on_spin_changed(self, val: float) -> None:
+        if self._syncing_slider:
+            return
+        self._syncing_slider = True
+        self.slider_target.setValue(int(round(val * self._slider_scale)))
+        self._syncing_slider = False
+        if self.chk_live_send.isChecked():
+            self._send_current_target()
+
+    def _on_slider_changed(self, raw: int) -> None:
+        if self._syncing_slider:
+            return
+        val = raw / self._slider_scale
+        self._syncing_slider = True
+        self.spin_target.setValue(val)
+        self._syncing_slider = False
+        if self.chk_live_send.isChecked():
+            self._send_current_target()
+
+    def _set_target_value(self, val: float, send: bool = False) -> None:
+        self.spin_target.setValue(val)
+        if send:
+            self._send_current_target()
+
+    def _send_current_target(self) -> None:
+        self.controller.set_control_target(self.current_mode(), self.spin_target.value())
+
+    def _start_excitation(self) -> None:
+        mode = self.current_mode()
+        if mode == ControlMode.DISABLED:
+            mode = ControlMode.POSITION
+            self.combo_mode.setCurrentIndex(1)
+        cfg = SignalConfig(
+            waveform=self.combo_wave.currentData(),
+            amplitude=self.spin_amp.value(),
+            offset=self.spin_offset.value(),
+            frequency_hz=self.spin_freq.value(),
+            end_frequency_hz=self.spin_end_freq.value(), duration_s=self.spin_duration.value(),
+            logarithmic=self.chk_log_chirp.isChecked(),
+        )
+        try:
+            self.controller.start_excitation(mode, cfg)
+        except (ValueError, RuntimeError) as exc:
+            self.btn_sig_start.setToolTip(str(exc))
+
+    def _stop_excitation(self) -> None:
+        self.controller.stop_excitation()
+
+    def _inject_mock_fault(self) -> None:
+        from servoscope.transport import MockMotorTransport
+
+        if isinstance(self.controller.transport, MockMotorTransport):
+            self.controller.transport.inject_fault(0x0004)  # OVERCURRENT
+
+    def refresh_capabilities(self):
+        caps = self.controller.protocol.capabilities
+        items = list(type(self).MODE_ITEMS)
+        extras = [("速度环", ControlMode.VELOCITY, "rad/s", (-1000., 1000.)),
+                  ("电流环", ControlMode.TORQUE_IQ, "A", (-15., 15.)),
+                  ("开环电压", ControlMode.OPEN_LOOP_VOLTAGE, "V", (-12., 12.))]
+        items = [item for item in items + extras if item[1] in caps.supported_modes]
+        if getattr(self, "MODE_ITEMS") != items:
+            previous = self.current_mode()
+            self.MODE_ITEMS = items
+            self.combo_mode.blockSignals(True)
+            self.combo_mode.clear()
+            for title, mode, _, _ in items:
+                self.combo_mode.addItem(title, mode)
+            self.combo_mode.setCurrentIndex(max(0, self.combo_mode.findData(previous)))
+            self.combo_mode.blockSignals(False)
+            self._on_mode_changed(self.combo_mode.currentIndex())
+        self.spin_target.setDecimals(3 if caps.supports_float_position else 0)
+        self.spin_amp.setDecimals(3 if caps.supports_float_position else 0)
+        self.spin_offset.setDecimals(3 if caps.supports_float_position else 0)
+        self.btn_calib.setEnabled(caps.supports_calibrate)
+        self.btn_clear_fault.setEnabled(caps.supports_clear_fault)
+        self.btn_hand.setEnabled(not caps.supports_float_position and ControlMode.POSITION in caps.supported_modes)
+
+===== FILE: src/servoscope/ui/__init__.py =====
+from .main_window import MainWindow
+from .theme import DARK_STYLESHEET
+
+__all__ = ["DARK_STYLESHEET", "MainWindow"]
+
+===== FILE: src/servoscope/ui/main_window.py =====
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QGroupBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QSpinBox,
+    QStatusBar,
+    QTabWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from servoscope.core import ServoController, ParamManager
+from servoscope.core.param_manager import default_config_path
+from servoscope.protocol import MotorState, PROTOCOL_REGISTRY, decode_fault_bits
+from servoscope.transport import list_serial_ports
+
+from .control_panel import ControlPanel
+from .multi_axis_panel import MultiAxisPanel
+from .servo_test_panel import ServoTestPanel
+from .param_panel import ParamPanel
+from .programmer_panel import ProgrammerPanel
+from .scope_widget import ScopeWidget
+from .terminal_panel import TerminalPanel
+
+
+class MainWindow(QMainWindow):
+    """ServoScope Main Window with fixed 40Hz UI polling and Spacebar global E-STOP."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("ServoScope - 伺服/FOC 电机调试上位机")
+        self.resize(1600, 920)
+
+        self.controller = ServoController(ParamManager(default_config_path().with_name("o30i.yaml")))
+        self.controller.set_protocol("g491")
+        self._fault_blink = False
+        self._build_ui()
+        self._refresh_ports()
+
+        # Global Spacebar E-STOP filter (ignored only while typing inside text inputs)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+        # Fixed 40Hz UI refresh timer (prevents high-rate serial thread from flooding Qt event loop)
+        self._ui_timer = QTimer(self)
+        self._ui_timer.setInterval(25)
+        self._ui_timer.timeout.connect(self._on_ui_tick)
+        self._ui_timer.start()
+
+        # Blink timer for FAULT badge
+        self._blink_timer = QTimer(self)
+        self._blink_timer.setInterval(400)
+        self._blink_timer.timeout.connect(self._toggle_fault_blink)
+        self._blink_timer.start()
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(8, 8, 8, 6)
+        main_layout.setSpacing(6)
+
+        # --- Top Bar: Connection + Protocol + E-STOP ---
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(6)
+
+        self.combo_port = QComboBox()
+        self.combo_port.setMinimumWidth(190)
+
+        btn_refresh = QPushButton("刷新串口")
+        btn_refresh.clicked.connect(self._refresh_ports)
+
+        self.combo_baud = QComboBox()
+        self.combo_baud.setEditable(True)
+        for b in ("115200", "460800", "921600", "2000000"):
+            self.combo_baud.addItem(b)
+        self.combo_baud.setCurrentText("921600")
+        self.combo_baud.setFixedWidth(95)
+
+        self.combo_proto = QComboBox()
+        for key, protocol in PROTOCOL_REGISTRY.items():
+            self.combo_proto.addItem(protocol.name, key)
+        self.combo_proto.currentIndexChanged.connect(self._on_protocol_changed)
+
+        self.btn_connect = QPushButton("连接串口")
+        self.btn_connect.setObjectName("primaryBtn")
+        self.btn_connect.clicked.connect(self._toggle_serial_connect)
+
+        self.btn_mock = QPushButton("启动 Mock 仿真电机")
+        self.btn_mock.setObjectName("successBtn")
+        self.btn_mock.setVisible(True)
+        self.btn_mock.clicked.connect(self._toggle_mock_connect)
+
+        self.spin_device_id = QSpinBox()
+        self.spin_device_id.setRange(1, 254)
+        self.spin_device_id.setValue(99)
+        self.controller.device_id = 99
+        self.spin_device_id.valueChanged.connect(self._device_id_changed)
+        self.btn_estop = QPushButton("限流归零停机 [Space]")
+        self.btn_estop.setObjectName("estopBtn")
+        self.btn_estop.clicked.connect(self.controller.estop)
+
+        top_bar.addWidget(QLabel("端口:"))
+        top_bar.addWidget(self.combo_port)
+        top_bar.addWidget(btn_refresh)
+        top_bar.addWidget(QLabel("波特率:"))
+        top_bar.addWidget(self.combo_baud)
+        top_bar.addWidget(QLabel("协议:"))
+        top_bar.addWidget(self.combo_proto)
+        top_bar.addWidget(QLabel("设备 ID:"))
+        top_bar.addWidget(self.spin_device_id)
+        top_bar.addWidget(self.btn_connect)
+        top_bar.addWidget(self.btn_mock)
+        top_bar.addStretch(1)
+        top_bar.addWidget(self.btn_estop)
+        main_layout.addLayout(top_bar)
+        self._build_rtt_controls(main_layout)
+        info = QLabel("直连电机原生串口 921600 / 8N1；位置单位为电机轴整数 rad。时间轴为主机收包时间。"
+                      "G474 同时发令会覆盖目标，请调试时断开另一控制端。")
+        info.setWordWrap(True)
+        main_layout.addWidget(info)
+
+        # --- Status Badges Strip ---
+        badge_bar = QHBoxLayout()
+        badge_bar.setSpacing(8)
+
+        self.lbl_state = QLabel("STATE: DISCONNECTED")
+        self.lbl_state.setObjectName("badge")
+
+        self.lbl_vbus = QLabel("Vbus: --.- V")
+        self.lbl_vbus.setObjectName("badge")
+
+        self.lbl_temp = QLabel("Temp: --.- °C")
+        self.lbl_temp.setObjectName("badge")
+
+        self.lbl_rate = QLabel("RX: 0 Hz")
+        self.lbl_rate.setObjectName("badge")
+
+        self.lbl_fault = QLabel("FAULT: NONE")
+        self.lbl_fault.setObjectName("badge")
+
+        self.btn_quick_clear = QPushButton("一键清故障")
+        self.btn_quick_clear.setVisible(False)
+        self.btn_quick_clear.clicked.connect(self.controller.clear_fault)
+
+        badge_bar.addWidget(self.lbl_state)
+        badge_bar.addWidget(self.lbl_vbus)
+        badge_bar.addWidget(self.lbl_temp)
+        badge_bar.addWidget(self.lbl_rate)
+        badge_bar.addWidget(self.lbl_fault)
+        badge_bar.addWidget(self.btn_quick_clear)
+        badge_bar.addStretch(1)
+        main_layout.addLayout(badge_bar)
+
+        # --- Center 3-Column Splitter ---
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        self.control_panel = ControlPanel(self.controller)
+        self.control_panel.setMinimumWidth(290)
+        self.control_panel.setMaximumWidth(340)
+
+        self.scope_widget = ScopeWidget(self.controller)
+
+        self.right_tabs = QTabWidget()
+        self.right_tabs.setMinimumWidth(410)
+        self.param_panel = ParamPanel(self.controller)
+        self.terminal_panel = TerminalPanel(self.controller)
+        self.right_tabs.addTab(self.param_panel, "参数表 (Params)")
+        self.right_tabs.addTab(self.terminal_panel, "日志与终端 (Terminal)")
+
+        splitter.addWidget(self.control_panel)
+        splitter.addWidget(self.scope_widget)
+        splitter.addWidget(self.right_tabs)
+        splitter.setSizes([290, 780, 380])
+        self.main_tabs = QTabWidget()
+        single_axis = QWidget()
+        single_layout = QVBoxLayout(single_axis)
+        self.combo_focus = QComboBox()
+        self.combo_focus.currentIndexChanged.connect(self._focus_changed)
+        single_layout.addWidget(QLabel("焦点轴"))
+        single_layout.addWidget(self.combo_focus)
+        single_layout.addWidget(splitter, 1)
+        self.main_tabs.addTab(single_axis, "单轴精调")
+        self.multi_axis_panel = MultiAxisPanel(self.controller)
+        self.multi_axis_panel.focus_requested.connect(self._focus_requested)
+        self.main_tabs.addTab(self.multi_axis_panel, "多路总控（5 路 / N 路）")
+        self.servo_test_panel = ServoTestPanel(self.controller, self.multi_axis_panel.selected_ids,
+                                              self.scope_widget.active_dataset)
+        self.main_tabs.addTab(self.servo_test_panel, "伺服测试台")
+        self.programmer_panel = ProgrammerPanel(self.controller)
+        self.programmer_panel.identity_programmed.connect(self.spin_device_id.setValue)
+        self.main_tabs.addTab(self.programmer_panel, "J-Link 量产烧录")
+        main_layout.addWidget(self.main_tabs, 1)
+
+        # --- Bottom Status Bar ---
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
+        self.lbl_stats = QLabel("RX: 0 frames | TX: 0 frames | CRC Err: 0 | Dropped: 0 B")
+        self.status_bar.addPermanentWidget(self.lbl_stats)
+        self._sync_focus_selector()
+
+    def _build_rtt_controls(self, layout):
+        self.rtt_group = QGroupBox("RTT 参数与连接（默认不复位）")
+        self.rtt_group.setCheckable(True)
+        self.rtt_group.setChecked(False)
+        group_layout = QVBoxLayout(self.rtt_group)
+        self.rtt_options = QWidget()
+        grid = QGridLayout(self.rtt_options)
+        self.combo_rtt_mode = QComboBox()
+        self.combo_rtt_mode.addItem("J-Link RTT 直连", "jlink")
+        self.combo_rtt_mode.addItem("RTT TCP", "tcp")
+        self.combo_rtt_chip = QComboBox()
+        self.combo_rtt_chip.setEditable(True)
+        self.combo_rtt_chip.addItems(["GD32F503CE", "STM32G491KC", "Cortex-M4"])
+        self.spin_rtt_speed = QSpinBox()
+        self.spin_rtt_speed.setRange(5, 50000)
+        self.spin_rtt_speed.setValue(4000)
+        self.edit_rtt_serial = QLineEdit()
+        self.edit_rtt_serial.setPlaceholderText("留空自动选择单探针")
+        self.spin_rtt_up = QSpinBox()
+        self.spin_rtt_down = QSpinBox()
+        for spin in (self.spin_rtt_up, self.spin_rtt_down):
+            spin.setRange(0, 255)
+            spin.setValue(1)
+        self.edit_rtt_address = QLineEdit()
+        self.edit_rtt_address.setPlaceholderText("留空搜索，如 0x20000000")
+        self.edit_rtt_host = QLineEdit("127.0.0.1")
+        self.spin_rtt_port = QSpinBox()
+        self.spin_rtt_port.setRange(1, 65535)
+        self.spin_rtt_port.setValue(19021)
+        self.spin_rtt_sample_rate = QSpinBox()
+        self.spin_rtt_sample_rate.setRange(0, 10_000_000)
+        self.spin_rtt_sample_rate.setValue(20000)
+        self.spin_rtt_sample_rate.setToolTip("仅用于 JustFloat；需与固件实际输出采样率一致，0 使用主机接收时间")
+        fields = [("RTT 模式", self.combo_rtt_mode), ("芯片", self.combo_rtt_chip),
+                  ("SWD kHz", self.spin_rtt_speed), ("探针序列号", self.edit_rtt_serial),
+                  ("Up 通道", self.spin_rtt_up), ("Down 通道", self.spin_rtt_down),
+                  ("RTT 地址", self.edit_rtt_address), ("TCP 主机", self.edit_rtt_host),
+                  ("TCP 端口", self.spin_rtt_port), ("JustFloat Hz", self.spin_rtt_sample_rate)]
+        for index, (title, widget) in enumerate(fields):
+            row, column = divmod(index, 5)
+            grid.addWidget(QLabel(title), row * 2, column)
+            grid.addWidget(widget, row * 2 + 1, column)
+        self.btn_rtt_connect = QPushButton("连接 RTT")
+        self.btn_rtt_connect.clicked.connect(self._toggle_rtt_connect)
+        grid.addWidget(self.btn_rtt_connect, 4, 0)
+        note = QLabel("直连独占 J-Link；使用 Ozone 时请选择其 RTT TCP 服务。TCP 通道由服务端配置。")
+        note.setWordWrap(True)
+        grid.addWidget(note, 4, 1, 1, 4)
+        group_layout.addWidget(self.rtt_options)
+        self.rtt_options.setVisible(False)
+        self.rtt_group.toggled.connect(self.rtt_options.setVisible)
+        self.rtt_group.toggled.connect(self._sync_rtt_controls)
+        self.combo_rtt_mode.currentIndexChanged.connect(self._sync_rtt_controls)
+        layout.addWidget(self.rtt_group)
+        self._sync_rtt_controls()
+
+    def _sync_rtt_controls(self):
+        editable = not self.controller.is_connected
+        direct = self.combo_rtt_mode.currentData() == "jlink"
+        self.combo_rtt_mode.setEnabled(editable)
+        for widget in (self.combo_rtt_chip, self.spin_rtt_speed, self.edit_rtt_serial,
+                       self.spin_rtt_up, self.spin_rtt_down, self.edit_rtt_address):
+            widget.setEnabled(editable and direct)
+        for widget in (self.edit_rtt_host, self.spin_rtt_port):
+            widget.setEnabled(editable and not direct)
+        self.spin_rtt_sample_rate.setEnabled(editable)
+
+    def _toggle_rtt_connect(self):
+        if self.programmer_panel.busy:
+            QMessageBox.information(self, "烧录进行中", "请等待烧录结束后再连接 RTT。")
+            return
+        if self.controller.is_rtt:
+            self.controller.disconnect()
+        else:
+            try:
+                address = self.edit_rtt_address.text().strip()
+                self.controller.connect_rtt(self.combo_rtt_mode.currentData(),
+                    chip_name=self.combo_rtt_chip.currentText().strip(), speed_khz=self.spin_rtt_speed.value(),
+                    serial_no=self.edit_rtt_serial.text().strip(), up_channel=self.spin_rtt_up.value(),
+                    down_channel=self.spin_rtt_down.value(), rtt_address=int(address, 0) if address else None,
+                    host=self.edit_rtt_host.text().strip(), port=self.spin_rtt_port.value(),
+                    sample_rate_hz=self.spin_rtt_sample_rate.value())
+                self.scope_widget.sync_channels()
+            except Exception as exc:
+                QMessageBox.critical(self, "RTT 连接失败", str(exc))
+        self._sync_conn_buttons()
+
+    def _device_id_changed(self, value):
+        self.controller.device_id = value
+        if hasattr(self, "param_panel"):
+            self._refresh_axis_widgets()
+
+    def _sync_focus_selector(self):
+        ids = self.controller.get_active_ids()
+        if [self.combo_focus.itemData(i) for i in range(self.combo_focus.count())] != ids:
+            self.combo_focus.blockSignals(True)
+            self.combo_focus.clear()
+            for device in ids:
+                self.combo_focus.addItem(f"ID {device}", device)
+            self.combo_focus.blockSignals(False)
+        index = self.combo_focus.findData(self.controller.focused_id)
+        if self.combo_focus.currentIndex() != index:
+            self.combo_focus.setCurrentIndex(index)
+
+    def _focus_changed(self):
+        device = self.combo_focus.currentData()
+        if device is not None:
+            self.controller.set_focused_axis(device)
+            self._refresh_axis_widgets()
+
+    def _focus_requested(self, device):
+        self.controller.set_focused_axis(device)
+        self._sync_focus_selector()
+        self._refresh_axis_widgets()
+        self.main_tabs.setCurrentIndex(0)
+
+    def _refresh_axis_widgets(self):
+        self.param_panel.populate_tree()
+        self.scope_widget.sync_channels()
+        self.control_panel.refresh_capabilities()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Space:
+            focus = QApplication.focusWidget()
+            if not isinstance(focus, (QLineEdit, QPlainTextEdit, QTextEdit)):
+                self.controller.estop()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _refresh_ports(self) -> None:
+        self.combo_port.clear()
+        ports = list_serial_ports()
+        if not ports:
+            self.combo_port.addItem("未检测到串口", "")
+            return
+        for dev, desc in ports:
+            self.combo_port.addItem(desc, dev)
+
+    def _on_protocol_changed(self) -> None:
+        key = self.combo_proto.currentData()
+        if key:
+            self.controller.set_protocol(str(key))
+            self._refresh_axis_widgets()
+
+    def _toggle_serial_connect(self) -> None:
+        if self.programmer_panel.busy:
+            QMessageBox.information(self, "烧录进行中", "请等待烧录任务结束后再连接串口。")
+            return
+        if self.controller.transport_mode == "serial":
+            self.controller.disconnect()
+            self._sync_conn_buttons()
+            return
+        port = self.combo_port.currentData()
+        if not port:
+            QMessageBox.warning(self, "连接串口", "未找到可用串口，可先点击“启动 Mock 仿真电机”体验完整功能。")
+            return
+        try:
+            baud = int(self.combo_baud.currentText().strip())
+            self.controller.connect_serial(str(port), baud)
+        except Exception as exc:
+            QMessageBox.critical(self, "串口连接失败",
+                f"无法打开 {port}：{exc}\n\n"
+                "请先断开其他上位机或串口助手，再刷新串口重连。\n"
+                "左右手改变的是设备 ID，不会造成 COM 端口占用。")
+        self._sync_conn_buttons()
+
+    def _toggle_mock_connect(self) -> None:
+        if self.controller.is_mock:
+            self.controller.disconnect()
+        else:
+            if self.programmer_panel.busy:
+                QMessageBox.information(self, "烧录进行中", "请等待烧录结束后再启动仿真。")
+                return
+            if self.controller.is_connected:
+                self.controller.disconnect()
+            from servoscope.protocol.g491 import G491Protocol
+            native = isinstance(self.controller.protocol, G491Protocol)
+            self.controller.connect_mock(telemetry_hz=1000.0, native=native)
+            self.combo_proto.blockSignals(True)
+            self.combo_proto.setCurrentIndex(self.combo_proto.findData("g491" if native or len(self.controller.axes) > 1 else "default_binary"))
+            self.combo_proto.blockSignals(False)
+            self._refresh_axis_widgets()
+        self._sync_conn_buttons()
+
+    def _sync_conn_buttons(self) -> None:
+        conn = self.controller.is_connected
+        mock = self.controller.is_mock
+        self.btn_connect.setText("断开串口" if self.controller.transport_mode == "serial" else "连接串口")
+        self.btn_rtt_connect.setText("断开 RTT" if self.controller.is_rtt else "连接 RTT")
+        self._sync_rtt_controls()
+        self.btn_mock.setText("停止 Mock 仿真" if mock else "启动 Mock 仿真电机")
+        self.control_panel.set_mock_mode_visible(mock)
+        self.spin_device_id.setEnabled(not conn)
+        self.control_panel.refresh_capabilities()
+        self.scope_widget.refresh_capabilities()
+        self.combo_proto.setEnabled(not conn)
+
+    def _toggle_fault_blink(self) -> None:
+        self._fault_blink = not self._fault_blink
+
+    def _on_ui_tick(self) -> None:
+        snap = self.controller.get_snapshot()
+        # USB 掉线后同步按钮与 ID 编辑状态，不保留假连接界面。
+        self._sync_conn_buttons()
+
+        # 1. Scope waveform update
+        self._sync_focus_selector()
+        self.scope_widget.refresh_plot()
+        self.multi_axis_panel.refresh()
+        self.servo_test_panel.refresh()
+
+        # 2. Drain events
+        self.terminal_panel.append_logs(self.controller.drain_logs())
+        updates = self.controller.drain_param_updates()
+        updates = [r for r in updates if r.device_id in (0, self.controller.focused_id)]
+        self.param_panel.apply_param_responses(updates)
+        for response in updates:
+            if response.param_id == 0x1A and response.ok:
+                self.control_panel.combo_hand.setCurrentIndex(int(response.value))
+        self.scope_widget.handle_trigger_captures(self.controller.drain_trigger_captures())
+
+        # 3. Update status badges
+        if not snap.connected:
+            self.lbl_state.setText("STATE: DISCONNECTED")
+            self.lbl_state.setStyleSheet("color: #8B949E;")
+            self.lbl_vbus.setText("Vbus: --.- V")
+            self.lbl_temp.setText("Temp: --.- °C")
+            self.lbl_rate.setText("RX: 0 Hz")
+            self.lbl_fault.setText("已上报故障：无（非完整故障集）")
+            self.lbl_fault.setStyleSheet("")
+            self.btn_quick_clear.setVisible(False)
+        else:
+            mode_tag = " [MOCK]" if snap.is_mock else ""
+            self.lbl_state.setText("状态：协议未提供" if snap.state == MotorState.UNKNOWN else f"STATE: {snap.state.name}{mode_tag}")
+            if snap.reply_age_s > 1:
+                self.lbl_state.setText("等待设备应答（检查 ID / 接线）")
+            if snap.hand_restart_required:
+                self.lbl_state.setText("广播已请求：统一复位后按新 ID 验证" if snap.hand_broadcast else
+                                       "手别已请求修改：读回后复位，按新 ID 重连")
+            state_colors = {
+                MotorState.IDLE: "#8B949E",
+                MotorState.CALIBRATING: "#FBBF24",
+                MotorState.CLOSED_LOOP: "#3FB950",
+                MotorState.FAULT: "#F85149",
+            }
+            c = state_colors.get(snap.state, "#E6EDF3")
+            self.lbl_state.setStyleSheet(f"color: {c}; border-color: {c};")
+            available = self.controller.protocol.capabilities.supports_vbus_temp
+            self.lbl_vbus.setText(f"Vbus: {snap.vbus:.2f} V" if available else "Vbus: 未提供")
+            self.lbl_temp.setText(f"温度：{snap.temperature_c:.1f} °C" if available else "温度：未采集")
+            self.lbl_rate.setText(f"状态回复: {snap.rx_hz:.0f} Hz")
+
+            if snap.fault != 0:
+                fault_txt = ", ".join(label for bit, label in {4: "过流", 8: "编码器"}.items() if snap.fault & bit) or f"原始位 0x{snap.fault:02X}"
+                self.lbl_fault.setText(f"FAULT: {fault_txt}")
+                bg = "#DA3633" if self._fault_blink else "#5C1919"
+                self.lbl_fault.setStyleSheet(
+                    f"background-color: {bg}; color: #FFFFFF; border-color: #F85149;"
+                )
+                self.btn_quick_clear.setVisible(self.controller.protocol.capabilities.supports_clear_fault)
+            else:
+                self.lbl_fault.setText("已上报故障：无（非完整故障集）")
+                self.lbl_fault.setStyleSheet("color: #3FB950;")
+                self.btn_quick_clear.setVisible(False)
+
+        if snap.stats is not None:
+            st = snap.stats
+            self.lbl_stats.setText(
+                f"RX: {st.rx_frames} frames ({st.rx_bytes} B) | "
+                f"TX: {st.tx_frames} frames | CRC Err: {st.crc_errors} | Dropped: {st.dropped_bytes} B"
+            )
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.programmer_panel.busy:
+            QMessageBox.information(self, "烧录进行中", "请等待任务结束，或先点击中止，确保烧录记录写完后再关闭。")
+            event.ignore()
+            return
+        self._ui_timer.stop()
+        self._blink_timer.stop()
+        self.servo_test_panel.runner.cancel()
+        self.servo_test_panel.runner.join(.7)
+        self.controller.disconnect()
+        super().closeEvent(event)
+
+===== FILE: src/servoscope/ui/multi_axis_panel.py =====
+"""多轴管理、群控与对比曲线的控件绑定，不承担通信和分析。"""
+from __future__ import annotations
+
+import threading
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
+    QSpinBox, QDoubleSpinBox, QComboBox, QTableWidget, QTableWidgetItem, QFileDialog, QLineEdit)
+import pyqtgraph as pg
+
+from servoscope.core.recorder import export_multi_axis_csv
+from servoscope.core.signal_gen import SignalConfig, WaveformType
+from servoscope.protocol import ControlMode
+
+
+class MultiAxisPanel(QWidget):
+    focus_requested = Signal(int)
+    scan_completed = Signal(object)
+
+    def __init__(self, controller, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self._rows = {}
+        self._curves = {}
+        self._scan_thread = None
+        root = QVBoxLayout(self)
+        nodes = QHBoxLayout()
+        self.spin_id = QSpinBox()
+        self.spin_id.setRange(1, 254)
+        self.spin_id.setValue(99)
+        self.scan_ids = QLineEdit("3,7,11,15,19,99")
+        nodes.addWidget(QLabel("节点 ID"))
+        nodes.addWidget(self.spin_id)
+        for text, action in (("五路预设", lambda: self._preset([3, 7, 11, 15, 19])),
+                             ("单机99", lambda: self._preset([99])),
+                             ("添加", lambda: self._node(True)), ("移除", lambda: self._node(False))):
+            button = QPushButton(text)
+            button.clicked.connect(action)
+            nodes.addWidget(button)
+        nodes.addWidget(QLabel("扫描候选"))
+        nodes.addWidget(self.scan_ids)
+        self.btn_scan = QPushButton("扫描总线")
+        self.btn_scan.clicked.connect(self._scan)
+        nodes.addWidget(self.btn_scan)
+        root.addLayout(nodes)
+        actions = QHBoxLayout()
+        for text, action in (("全部恢复限流", controller.enable_all_axes), ("全部目标归零", controller.zero_all_targets),
+                             ("全部停机", controller.estop), ("停止激励", controller.stop_excitation),
+                             ("导出多轴 CSV", self._export)):
+            button = QPushButton(text)
+            button.clicked.connect(lambda checked=False, fn=action: self._call(fn))
+            actions.addWidget(button)
+        root.addLayout(actions)
+        signal = QHBoxLayout()
+        self.combo_wave = QComboBox()
+        for wave in WaveformType:
+            self.combo_wave.addItem(wave.value, wave)
+        self.amplitude = QDoubleSpinBox()
+        self.amplitude.setRange(1, 32767)
+        self.amplitude.setValue(5)
+        self.offset = QDoubleSpinBox()
+        self.offset.setRange(-32768, 32767)
+        self.frequency = QDoubleSpinBox()
+        self.frequency.setRange(.01, 20)
+        self.frequency.setValue(.5)
+        self.end_frequency = QDoubleSpinBox()
+        self.end_frequency.setRange(.01, 20)
+        self.end_frequency.setValue(10)
+        self.duration = QDoubleSpinBox()
+        self.duration.setRange(.1, 3600)
+        self.duration.setValue(10)
+        self.chirp_method = QComboBox()
+        self.chirp_method.addItems(["线性扫频", "对数扫频"])
+        for title, widget in (("波形", self.combo_wave), ("幅值", self.amplitude), ("偏置", self.offset),
+                              ("频率Hz", self.frequency), ("终频Hz", self.end_frequency), ("时长s", self.duration)):
+            signal.addWidget(QLabel(title))
+            signal.addWidget(widget)
+        signal.addWidget(self.chirp_method)
+        button = QPushButton("勾选轴同步激励")
+        button.clicked.connect(lambda: self._call(self._excite))
+        signal.addWidget(button)
+        root.addLayout(signal)
+        self.table = QTableWidget(0, 11)
+        self.table.itemChanged.connect(self._checked)
+        self.table.setHorizontalHeaderLabels(["参与轮询/曲线", "在线", "故障", "Pos_ref", "Pos_fb", "Vel", "|Iq|", "目标rad", "下发", "停机", "单轴精调"])
+        root.addWidget(self.table)
+        self.dimension = QComboBox()
+        for label, key in (("实际位置", "position"), ("速度", "velocity"), ("|Iq|", "current"), ("跟随误差", "error")):
+            self.dimension.addItem(label, key)
+        root.addWidget(self.dimension)
+        self.plot = pg.PlotWidget()
+        self.plot.addLegend()
+        self.plot.setLabel("bottom", "主机接收时间", units="s")
+        root.addWidget(self.plot, 1)
+        self.status = QLabel("群控为逐轴单播；同步激励共享主机时间基准。")
+        root.addWidget(self.status)
+        self.scan_completed.connect(self._scan_finished)
+        self.refresh()
+
+    def _call(self, action):
+        try:
+            action()
+        except Exception as exc:
+            self.status.setText(str(exc))
+
+    def _preset(self, ids):
+        self._call(lambda: self.controller.set_active_ids(ids))
+        self.refresh()
+
+    def _node(self, add):
+        action = self.controller.add_axis if add else self.controller.remove_axis
+        self._call(lambda: action(self.spin_id.value()))
+        self.refresh()
+
+    def selected_ids(self):
+        return [i for i, row in self._rows.items() if self.table.item(row, 0).checkState() == Qt.CheckState.Checked]
+
+    def _excite(self):
+        ids = self.selected_ids()
+        if not ids:
+            raise ValueError("请勾选至少一个轴")
+        cfg = SignalConfig(self.combo_wave.currentData(), self.amplitude.value(), self.offset.value(), self.frequency.value(),
+                           end_frequency_hz=self.end_frequency.value(), duration_s=self.duration.value(),
+                           logarithmic=self.chirp_method.currentIndex() == 1)
+        self.controller.start_excitation(ControlMode.POSITION, cfg, ids)
+
+    def _scan(self):
+        if self._scan_thread and self._scan_thread.is_alive():
+            return
+        try:
+            candidates = [int(v.strip()) for v in self.scan_ids.text().split(",") if v.strip()]
+        except ValueError:
+            self.status.setText("候选 ID 请用逗号分隔整数")
+            return
+        self.btn_scan.setEnabled(False)
+        def work():
+            try:
+                self.scan_completed.emit(self.controller.scan_bus(candidates))
+            except Exception as exc:
+                self.scan_completed.emit(str(exc))
+        self._scan_thread = threading.Thread(target=work, name="总线扫描", daemon=True)
+        self._scan_thread.start()
+
+    def _scan_finished(self, result):
+        self.btn_scan.setEnabled(True)
+        if isinstance(result, list):
+            for device in result:
+                self.controller.add_axis(device)
+            self.status.setText("在线 ID：" + str(result))
+            self.refresh()
+        else:
+            self.status.setText(str(result))
+
+    def _export(self):
+        path, _ = QFileDialog.getSaveFileName(self, "导出多轴波形", "多轴波形.csv", "CSV (*.csv)")
+        if path:
+            buffers = self.controller.get_axis_buffers()
+            export_multi_axis_csv(path, {i: buffers[i] for i in self.selected_ids()}, [c.name for c in self.controller.param_manager.channels])
+            self.status.setText("已导出：" + path)
+
+    def _rebuild(self, ids):
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(ids))
+        self._rows.clear()
+        self.plot.clear()
+        self._curves.clear()
+        for row, device in enumerate(ids):
+            self._rows[device] = row
+            checkbox = QTableWidgetItem(str(device))
+            checkbox.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+            checkbox.setCheckState(Qt.CheckState.Checked if self.controller.axes[device].enabled else Qt.CheckState.Unchecked)
+            self.table.setItem(row, 0, checkbox)
+            for col in range(1, 7):
+                item = QTableWidgetItem("--")
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                self.table.setItem(row, col, item)
+            target = QDoubleSpinBox()
+            target.setDecimals(0 if not self.controller.protocol.capabilities.supports_float_position else 3)
+            target.setRange(-32768, 32767)
+            self.table.setCellWidget(row, 7, target)
+            for col, text, action in ((8, "下发", lambda i=device, w=target: self.controller.set_multi_targets({i: w.value()})),
+                                      (9, "停机", lambda i=device: self.controller.stop_axis(i)),
+                                      (10, "精调", lambda i=device: self.focus_requested.emit(i))):
+                button = QPushButton(text)
+                button.clicked.connect(lambda checked=False, fn=action: self._call(fn))
+                self.table.setCellWidget(row, col, button)
+            self._curves[device] = self.plot.plot(name=f"ID{device}", pen=pg.intColor(row), autoDownsample=True)
+        self.table.blockSignals(False)
+
+    def _checked(self, item):
+        if item.column() == 0:
+            self.controller.set_axis_enabled(int(item.text()), item.checkState() == Qt.CheckState.Checked)
+
+    def refresh(self):
+        ids = self.controller.get_active_ids()
+        if list(self._rows) != ids:
+            self._rebuild(ids)
+        snapshots = self.controller.get_snapshots()
+        for device, row in self._rows.items():
+            snap = snapshots[device]
+            channels = snap.latest_channels
+            values = ["在线" if snap.online else "离线/等待", str(snap.fault), *[f"{channels[c]:.3f}" for c in (5, 6, 4, 1)]]
+            for col, value in enumerate(values, 1):
+                self.table.item(row, col).setText(value)
+        arrays = self.controller.get_comparison_data(self.dimension.currentData(), self.selected_ids())
+        for device, curve in self._curves.items():
+            if device in arrays:
+                curve.setData(*arrays[device])
+            curve.setVisible(device in arrays)
+
+===== FILE: src/servoscope/ui/param_panel.py =====
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QMessageBox,
+    QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from servoscope.core import ParamMeta, ServoController
+from servoscope.protocol import ParamResponse
+
+
+class ParamPanel(QWidget):
+    """Metadata-driven grouped parameter tree table with dirty highlight & JSON import/export."""
+
+    COL_NAME = 0
+    COL_VALUE = 1
+    COL_UNIT = 2
+    COL_ID = 3
+
+    def __init__(self, controller: ServoController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self._items_by_id: dict[int, QTreeWidgetItem] = {}
+        self._updating_ui = False
+        self._build_ui()
+        self.populate_tree()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
+
+        row_top = QHBoxLayout()
+        btn_read = QPushButton("读取全部")
+        btn_read.clicked.connect(self.controller.read_all_params)
+
+        btn_write = QPushButton("写入修改项")
+        btn_write.setObjectName("primaryBtn")
+        btn_write.clicked.connect(self._write_modified)
+
+        btn_flash = QPushButton("保存三环增益到 Flash")
+        btn_flash.setObjectName("successBtn")
+        btn_flash.clicked.connect(self.controller.save_flash)
+
+        row_top.addWidget(btn_read)
+        row_top.addWidget(btn_write)
+        row_top.addWidget(btn_flash)
+        layout.addLayout(row_top)
+
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(4)
+        self.tree.setHeaderLabels(["参数名称", "值（双击修改）", "单位", "ID"])
+        self.tree.setAlternatingRowColors(True)
+        header = self.tree.header()
+        header.setSectionResizeMode(self.COL_NAME, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(self.COL_VALUE, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(self.COL_UNIT, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(self.COL_ID, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.itemChanged.connect(self._on_item_changed)
+        layout.addWidget(self.tree, 1)
+
+        row_io = QHBoxLayout()
+        btn_import = QPushButton("导入 JSON 配置")
+        btn_import.clicked.connect(self._import_json)
+        btn_export = QPushButton("导出 JSON 配置")
+        btn_export.clicked.connect(self._export_json)
+        row_io.addWidget(btn_import)
+        row_io.addWidget(btn_export)
+        btn_header = QPushButton("导出 C 头文件")
+        btn_header.clicked.connect(self._export_header)
+        row_io.addWidget(btn_header)
+        layout.addLayout(row_io)
+
+    def populate_tree(self) -> None:
+        self._updating_ui = True
+        self.tree.clear()
+        self._items_by_id.clear()
+
+        bold_font = QFont()
+        bold_font.setBold(True)
+
+        for group_name, metas in self.controller.param_manager.groups().items():
+            grp_item = QTreeWidgetItem(self.tree, [group_name, "", "", ""])
+            grp_item.setFont(0, bold_font)
+            grp_item.setForeground(0, QBrush(QColor("#58A6FF")))
+            grp_item.setFlags(grp_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+
+            for meta in metas:
+                item = QTreeWidgetItem(
+                    grp_item,
+                    [
+                        meta.label,
+                        self._format_value(meta),
+                        meta.unit,
+                        f"0x{meta.param_id:02X}",
+                    ],
+                )
+                item.setData(self.COL_ID, Qt.ItemDataRole.UserRole, meta.param_id)
+                item.setToolTip(
+                    self.COL_NAME,
+                    f"{meta.name} ({meta.dtype}) Range: [{meta.min_val}, {meta.max_val}]",
+                )
+                if meta.writable:
+                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+                self._items_by_id[meta.param_id] = item
+                self._apply_dirty_style(item, meta)
+
+        self.tree.expandAll()
+        self._updating_ui = False
+
+    def _format_value(self, meta: ParamMeta) -> str:
+        if meta.dtype in ("int32", "uint32"):
+            return str(int(round(meta.edit_value)))
+        return f"{meta.edit_value:.6g}"
+
+    def _apply_dirty_style(self, item: QTreeWidgetItem, meta: ParamMeta) -> None:
+        if meta.is_dirty:
+            item.setBackground(self.COL_VALUE, QBrush(QColor("#4A3500")))
+            item.setForeground(self.COL_VALUE, QBrush(QColor("#FBBF24")))
+        else:
+            item.setBackground(self.COL_VALUE, QBrush())
+            item.setForeground(
+                self.COL_VALUE,
+                QBrush(QColor("#3FB950") if meta.synced else QColor("#E6EDF3")),
+            )
+
+    def _on_item_changed(self, item: QTreeWidgetItem, column: int) -> None:
+        if self._updating_ui or column != self.COL_VALUE:
+            return
+        pid = item.data(self.COL_ID, Qt.ItemDataRole.UserRole)
+        if pid is None:
+            return
+        meta = self.controller.param_manager.params.get(int(pid))
+        if meta is None:
+            return
+
+        self._updating_ui = True
+        try:
+            new_val = float(item.text(self.COL_VALUE).strip())
+            self.controller.param_manager.set_edit_value(meta.param_id, new_val)
+        except ValueError:
+            pass
+        item.setText(self.COL_VALUE, self._format_value(meta))
+        self._apply_dirty_style(item, meta)
+        self._updating_ui = False
+
+    def apply_param_responses(self, responses: list[ParamResponse]) -> None:
+        if not responses:
+            return
+        self._updating_ui = True
+        for resp in responses:
+            meta = self.controller.param_manager.params.get(resp.param_id)
+            item = self._items_by_id.get(resp.param_id)
+            if meta is not None and item is not None:
+                item.setText(self.COL_VALUE, self._format_value(meta))
+                self._apply_dirty_style(item, meta)
+        self._updating_ui = False
+
+    def _write_modified(self) -> None:
+        count = self.controller.write_modified_params()
+        if count == 0:
+            QMessageBox.information(self, "参数写入", "当前没有未下发的修改项。")
+
+    def _export_json(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出参数 JSON", "servo_params.json", "JSON Files (*.json)"
+        )
+        if not path:
+            return
+        self.controller.param_manager.export_json(path)
+        QMessageBox.information(self, "导出成功", f"参数已保存至:\n{path}")
+
+    def _import_json(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入参数 JSON", "", "JSON Files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            n = self.controller.param_manager.import_json(path)
+            self._updating_ui = True
+            for pid, item in self._items_by_id.items():
+                meta = self.controller.param_manager.params[pid]
+                item.setText(self.COL_VALUE, self._format_value(meta))
+                self._apply_dirty_style(item, meta)
+            self._updating_ui = False
+            QMessageBox.information(
+                self, "导入完成", f"已加载 {n} 个参数到待下发缓存，点击“写入修改项”即可同步至驱动器。"
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "导入失败", str(exc))
+
+    def _export_header(self):
+        path, _ = QFileDialog.getSaveFileName(self, "导出参数头文件", "伺服参数.h", "C 头文件 (*.h)")
+        if path:
+            try:
+                self.controller.param_manager.export_c_header(path)
+            except Exception as exc:
+                QMessageBox.warning(self, "导出失败", str(exc))
+
+===== FILE: src/servoscope/ui/programmer_panel.py =====
+"""量产烧录界面：固定程序，逐片写身份，成功后才推进序号。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from PySide6.QtCore import QSettings, QStandardPaths, QThread, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox,
+                               QVBoxLayout, QWidget)
+from servoscope.core.jlink_programmer import ACTIONS, History, Job, Programmer, default_firmware, detect_jlink, decode_identity, identity_bytes
+
+
+class ProgrammingWorker(QThread):
+    message = Signal(str)
+    completed = Signal(dict)
+
+    def __init__(self, job, parent=None):
+        super().__init__(parent)
+        self.job = job
+        self.programmer = Programmer(self.message.emit)
+
+    def run(self):
+        try:
+            self.completed.emit(self.programmer.execute(self.job))
+        except Exception as exc:
+            self.completed.emit({"result": "失败", "error": str(exc), "action": self.job.action})
+
+
+class ProgrammerPanel(QWidget):
+    identity_programmed = Signal(int)
+
+    def __init__(self, controller, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self.worker = None
+        self.settings = QSettings("O30i", "ServoScope烧录")
+        layout = QVBoxLayout(self)
+        intro = QLabel("通用 ID99 固件 → 读取 UID → 写程序/分配身份 → 回读校验 → 记录结果。\n"
+                       "每次只连接一颗目标 MCU；先释放 Ozone 的 J-Link 连接。烧录后保持暂停，换片前断电。")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        form = QFormLayout()
+        self.exe = QLineEdit(str(self.settings.value("exe", detect_jlink())))
+        self.firmware = QLineEdit(str(self.settings.value("firmware", str(default_firmware()))))
+        default_records = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)) / "ServoScope/烧录记录"
+        self.records = QLineEdit(str(self.settings.value("records", str(default_records))))
+        self._path_row(form, "J-Link Commander", self.exe, False)
+        self._path_row(form, "通用固件目录", self.firmware, True)
+        self._path_row(form, "记录目录", self.records, True)
+        self.probe = QLineEdit(str(self.settings.value("probe", "")))
+        self.probe.setPlaceholderText("单探针可留空；多探针必须填写对应序列号")
+        form.addRow("J-Link 序列号", self.probe)
+        self.speed = QSpinBox()
+        self.speed.setRange(100, 15000)
+        self.speed.setValue(int(self.settings.value("speed", 4000)))
+        self.speed.setSuffix(" kHz")
+        form.addRow("SWD 速度", self.speed)
+        self.action = QComboBox()
+        for key, text in ACTIONS.items():
+            self.action.addItem(text, key)
+        form.addRow("烧录动作", self.action)
+        self.board = QLineEdit()
+        self.board.setPlaceholderText("输入或扫码，例如 RH-0001；一组五颗共用一个板号")
+        form.addRow("板号/组号", self.board)
+        self.hand = QComboBox()
+        self.hand.addItems(["右手", "左手"])
+        self.hand.setCurrentIndex(int(self.settings.value("hand", 0)))
+        form.addRow("写入左右手", self.hand)
+        self.slot = QSpinBox()
+        self.slot.setRange(1, 5)
+        self.slot.setValue(int(self.settings.value("slot", 1)))
+        form.addRow("电机序号", self.slot)
+        self.target = QLabel()
+        form.addRow("身份预览", self.target)
+        self.increment = QCheckBox("写入身份成功后，自动递增电机序号（第5颗后停止，等待新板号）")
+        self.increment.setChecked(True)
+        form.addRow(self.increment)
+        self.rework = QCheckBox("返修：允许重复 UID 或替换已占用的板号/序号")
+        form.addRow(self.rework)
+        layout.addLayout(form)
+        buttons = QHBoxLayout()
+        self.start = QPushButton("开始烧录")
+        self.start.setObjectName("primaryBtn")
+        self.cancel = QPushButton("中止（本片需重烧）")
+        self.cancel.setEnabled(False)
+        self.export = QPushButton("导出生产记录 CSV")
+        buttons.addWidget(self.start)
+        buttons.addWidget(self.cancel)
+        buttons.addWidget(self.export)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+        self.result = QLabel("等待操作；不会自动连接 J-Link")
+        layout.addWidget(self.result)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(2000)
+        layout.addWidget(self.log, 1)
+        self.start.clicked.connect(self._start)
+        self.cancel.clicked.connect(self._cancel)
+        self.export.clicked.connect(self._export)
+        self.hand.currentIndexChanged.connect(self._preview)
+        self.slot.valueChanged.connect(self._preview)
+        self.action.currentIndexChanged.connect(self._preview)
+        self._preview()
+
+    def _path_row(self, form, title, edit, directory):
+        row = QHBoxLayout()
+        row.addWidget(edit)
+        button = QPushButton("选择…")
+        def choose():
+            path = QFileDialog.getExistingDirectory(self, title, edit.text()) if directory else QFileDialog.getOpenFileName(self, title, edit.text(), "J-Link Commander (JLink.exe JLinkExe);;所有文件 (*)")[0]
+            if path:
+                edit.setText(path)
+        button.clicked.connect(choose)
+        row.addWidget(button)
+        form.addRow(title, row)
+
+    @property
+    def busy(self):
+        return self.worker is not None and self.worker.isRunning()
+
+    def _preview(self, *args):
+        identity = decode_identity(identity_bytes(self.hand.currentIndex(), self.slot.value()))
+        writing_identity = self.action.currentData() in ("full", "identity")
+        self.target.setText(f"{self.hand.currentText()} · 电机{self.slot.value()} · ID {identity['id']} · 0x0807F000" if writing_identity else "保持芯片原身份，不使用上面的左右手/序号")
+        for widget in (self.hand, self.slot, self.increment, self.rework, self.board):
+            widget.setEnabled(writing_identity)
+        self.start.setText("读取（复位并暂停目标）" if self.action.currentData() == "read" else "开始烧录")
+
+    def _start(self):
+        if self.busy:
+            return
+        action = self.action.currentData()
+        if action in ("full", "identity") and not self.board.text().strip():
+            QMessageBox.information(self, "填写板号", "请先输入板号/组号，用于防止一组内重复分配序号。")
+            return
+        for key, value in (("exe", self.exe.text()), ("firmware", self.firmware.text()), ("records", self.records.text()), ("probe", self.probe.text()), ("speed", self.speed.value()), ("hand", self.hand.currentIndex()), ("slot", self.slot.value())):
+            self.settings.setValue(key, value)
+        job = Job(self.exe.text().strip(), Path(self.firmware.text().strip()), Path(self.records.text().strip()), action, self.hand.currentIndex(), self.slot.value(), self.board.text().strip(), self.probe.text().strip(), self.speed.value(), self.rework.isChecked())
+        self.controller.disconnect()
+        self.result.setText("进行中；串口已断开，禁止更换目标或修改本次任务")
+        self.log.appendPlainText(f"\n开始：{ACTIONS[action]}；板号 {job.board}；{self.target.text()}")
+        self.worker = ProgrammingWorker(job, self)
+        self.worker.message.connect(self.log.appendPlainText)
+        self.worker.completed.connect(self._completed)
+        self.worker.finished.connect(self._finished)
+        self._enable(False)
+        self.worker.start()
+
+    def _enable(self, enabled):
+        for widget in (self.exe, self.firmware, self.records, self.probe, self.speed, self.action, self.board, self.hand, self.slot, self.increment, self.rework, self.start, self.export):
+            widget.setEnabled(enabled)
+        self.cancel.setEnabled(not enabled)
+        if enabled:
+            self._preview()
+
+    def _completed(self, report):
+        self.log.appendPlainText(json.dumps(report, ensure_ascii=False, indent=2))
+        success = report.get("result") == "成功"
+        self.result.setText(f"{report.get('result')}：UID {report.get('uid', '--')}；{report.get('error', '详见记录目录')}")
+        self.result.setStyleSheet("color: #5ee68c; font-size: 17px" if success else "color: #f2b35c; font-size: 17px")
+        if success and report.get("action") in ("full", "identity"):
+            self.identity_programmed.emit(report["identity"]["id"])
+            if self.increment.isChecked():
+                if self.slot.value() < 5:
+                    self.slot.setValue(self.slot.value() + 1)
+                else:
+                    self.board.clear()
+                    self.slot.setValue(1)
+                    self.log.appendPlainText("本组五颗已完成。请更换板号后再开始，不会自动重复烧录电机1。")
+
+    def _finished(self):
+        worker = self.worker
+        self.worker = None
+        if worker:
+            worker.deleteLater()
+        self._enable(True)
+
+    def _cancel(self):
+        if self.worker:
+            self.worker.programmer.cancel()
+            self.cancel.setEnabled(False)
+            self.result.setText("正在中止；本片必须重新确认或重烧")
+
+    def _export(self):
+        path, _ = QFileDialog.getSaveFileName(self, "导出生产记录", "烧录记录.csv", "CSV (*.csv)")
+        if path:
+            try:
+                History(Path(self.records.text())).export(Path(path))
+                self.log.appendPlainText("已导出：" + path)
+            except Exception as exc:
+                QMessageBox.warning(self, "导出失败", str(exc))
+
+===== FILE: src/servoscope/ui/scope_widget.py =====
+from __future__ import annotations
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from servoscope.core import (
+    ChannelConfig,
+    ServoController,
+    analyze_step_response,
+    compute_fft,
+    export_telemetry_csv,
+    load_telemetry_csv,
+)
+from servoscope.protocol import TriggerCaptureFrame, TriggerEdge
+
+
+class FFTDialog(QDialog):
+    def __init__(
+        self,
+        title: str,
+        freqs_hz: np.ndarray,
+        mag: np.ndarray,
+        mag_db: np.ndarray,
+        fs: float,
+        peak_f: float,
+        peak_mag: float,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"FFT 频谱分析 - {title}")
+        self.resize(760, 440)
+        self._freqs = freqs_hz
+        self._mag = mag
+        self._mag_db = mag_db
+
+        layout = QVBoxLayout(self)
+        top = QHBoxLayout()
+        info = QLabel(
+            f"采样率 Fs ≈ {fs:.1f} Hz  |  主频峰值: {peak_f:.2f} Hz (幅值 {peak_mag:.4f})"
+        )
+        self.chk_db = QCheckBox("对数幅值 (dB)")
+        self.chk_db.toggled.connect(self._update_curve)
+        top.addWidget(info, 1)
+        top.addWidget(self.chk_db)
+        layout.addLayout(top)
+
+        self.plot = pg.PlotWidget()
+        self.plot.showGrid(x=True, y=True, alpha=0.25)
+        self.plot.setLabel("bottom", "Frequency", units="Hz")
+        self.curve = self.plot.plot(pen=pg.mkPen("#38BDF8", width=1.8))
+        layout.addWidget(self.plot, 1)
+        self._update_curve()
+
+    def _update_curve(self) -> None:
+        if self.chk_db.isChecked():
+            self.plot.setLabel("left", "Magnitude", units="dB")
+            self.curve.setData(self._freqs, self._mag_db)
+        else:
+            self.plot.setLabel("left", "Amplitude")
+            self.curve.setData(self._freqs, self._mag)
+
+
+class TriggerCaptureDialog(QDialog):
+    def __init__(
+        self,
+        capture: TriggerCaptureFrame,
+        channel_name: str,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"单次触发高速录波 - {channel_name}")
+        self.resize(780, 440)
+        layout = QVBoxLayout(self)
+
+        n = len(capture.samples)
+        t_ms = np.arange(n, dtype=np.float64) * (1000.0 / max(1.0, capture.sample_rate_hz))
+        y = np.asarray(capture.samples, dtype=np.float64)
+
+        lbl = QLabel(
+            f"通道: {channel_name}  |  采样率: {capture.sample_rate_hz:.0f} Hz  |  点数: {n}"
+        )
+        layout.addWidget(lbl)
+
+        plot = pg.PlotWidget()
+        plot.showGrid(x=True, y=True, alpha=0.25)
+        plot.setLabel("bottom", "Time", units="ms")
+        plot.setLabel("left", channel_name)
+        plot.plot(t_ms, y, pen=pg.mkPen("#FBBF24", width=2.0))
+        layout.addWidget(plot, 1)
+
+
+class ScopeWidget(QWidget):
+    """High-speed multi-channel PyQtGraph oscilloscope with cursors, FFT, step metrics, CSV & Trigger Scope."""
+
+    def __init__(self, controller: ServoController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self.channels: list[ChannelConfig] = list(controller.param_manager.channels)
+        self._paused = False
+        self._offline_mode = False
+        self._offline_ts = np.empty(0, dtype=np.float64)
+        self._offline_data = np.empty((len(self.channels), 0), dtype=np.float32)
+        self._last_ts = np.empty(0, dtype=np.float64)
+        self._last_data = np.empty((len(self.channels), 0), dtype=np.float32)
+        self._latest_trigger: TriggerCaptureFrame | None = None
+
+        pg.setConfigOptions(antialias=False, background="#0D1117", foreground="#C9D1D9")
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(4, 4, 4, 4)
+        root.setSpacing(6)
+
+        # --- Toolbar Row 1: Scope Controls & Analysis ---
+        bar1 = QHBoxLayout()
+        bar1.setSpacing(6)
+
+        self.btn_pause = QPushButton("暂停")
+        self.btn_pause.setCheckable(True)
+        self.btn_pause.toggled.connect(self._on_pause_toggled)
+
+        btn_clear = QPushButton("清空波形")
+        btn_clear.clicked.connect(self._clear_scope)
+
+        self.combo_window = QComboBox()
+        for sec in (0.5, 2.0, 5.0, 10.0, 30.0):
+            self.combo_window.addItem(f"{sec:g} s", sec)
+        self.combo_window.setCurrentIndex(2)  # 5s default
+
+        self.chk_auto_y = QCheckBox("Y自动缩放")
+        self.chk_auto_y.setChecked(True)
+        self.chk_auto_y.toggled.connect(self._on_auto_y_toggled)
+
+        self.chk_cursors = QCheckBox("双十字游标")
+        self.chk_cursors.toggled.connect(self._on_cursors_toggled)
+
+        btn_step = QPushButton("阶跃指标")
+        btn_step.clicked.connect(self._run_step_analysis)
+
+        btn_fft = QPushButton("FFT 频谱")
+        btn_fft.clicked.connect(self._run_fft_analysis)
+
+        btn_export = QPushButton("导出 CSV")
+        btn_export.clicked.connect(self._export_csv)
+
+        btn_load = QPushButton("载入 CSV")
+        btn_load.clicked.connect(self._load_csv)
+
+        bar1.addWidget(self.btn_pause)
+        bar1.addWidget(btn_clear)
+        bar1.addWidget(QLabel("时间窗:"))
+        bar1.addWidget(self.combo_window)
+        bar1.addWidget(self.chk_auto_y)
+        bar1.addWidget(self.chk_cursors)
+        bar1.addStretch(1)
+        bar1.addWidget(btn_step)
+        bar1.addWidget(btn_fft)
+        bar1.addWidget(btn_export)
+        bar1.addWidget(btn_load)
+        self.combo_track = QComboBox()
+        for title, track in (("全部通道", "all"), ("位置轨", "position"), ("速度轨", "velocity"), ("电流轨", "current")):
+            self.combo_track.addItem(title, track)
+        self.combo_track.currentIndexChanged.connect(lambda: self.set_track(self.combo_track.currentData()))
+        bar1.addWidget(self.combo_track)
+        root.addLayout(bar1)
+
+        # --- Toolbar Row 2: Single-Shot High-Speed Trigger Scope ---
+        bar2 = QHBoxLayout()
+        bar2.setSpacing(6)
+        bar2.addWidget(QLabel("触发录波:"))
+
+        self.combo_trig_ch = QComboBox()
+        for ch in self.channels:
+            self.combo_trig_ch.addItem(f"CH{ch.index} {ch.name}", ch.index)
+        self.combo_trig_ch.setCurrentIndex(1)  # Iq_fb
+
+        self.combo_trig_edge = QComboBox()
+        self.combo_trig_edge.addItem("上升沿 (Rising)", TriggerEdge.RISING)
+        self.combo_trig_edge.addItem("下降沿 (Falling)", TriggerEdge.FALLING)
+
+        self.spin_trig_thresh = QDoubleSpinBox()
+        self.spin_trig_thresh.setRange(-1000.0, 1000.0)
+        self.spin_trig_thresh.setDecimals(3)
+        self.spin_trig_thresh.setValue(0.5)
+
+        self.spin_trig_pts = QSpinBox()
+        self.spin_trig_pts.setRange(64, 2048)
+        self.spin_trig_pts.setSingleStep(128)
+        self.spin_trig_pts.setValue(512)
+
+        self.btn_arm = btn_arm = QPushButton("单次触发布防 (Arm)")
+        btn_arm.clicked.connect(self._arm_trigger)
+        btn_arm.setEnabled(False)
+        btn_arm.setToolTip("当前固件没有串口高速录波命令，使用状态轮询或 Ozone。")
+
+        self.btn_view_trig = QPushButton("查看最近录波")
+        self.btn_view_trig.setEnabled(False)
+        self.btn_view_trig.clicked.connect(self._show_latest_trigger)
+
+        bar2.addWidget(self.combo_trig_ch)
+        bar2.addWidget(self.combo_trig_edge)
+        bar2.addWidget(QLabel("阈值:"))
+        bar2.addWidget(self.spin_trig_thresh)
+        bar2.addWidget(QLabel("点数:"))
+        bar2.addWidget(self.spin_trig_pts)
+        bar2.addWidget(btn_arm)
+        bar2.addWidget(self.btn_view_trig)
+        bar2.addStretch(1)
+        root.addLayout(bar2)
+
+        # --- Cursor Measurement Readout Bar ---
+        self.lbl_cursor = QLabel("游标未启用")
+        self.lbl_cursor.setObjectName("badge")
+        self.lbl_cursor.setVisible(False)
+        root.addWidget(self.lbl_cursor)
+
+        # --- Plot + Channel Legend Area ---
+        body = QHBoxLayout()
+        body.setSpacing(6)
+
+        self.plot = pg.PlotWidget()
+        self.plot.showGrid(x=True, y=True, alpha=0.25)
+        self.plot.setLabel("bottom", "Time", units="s")
+        self.plot.setLabel("left", "Value")
+        self.plot.enableAutoRange(axis="y", enable=True)
+
+        self.curves: list[pg.PlotDataItem] = []
+        self._ch_checks: list[QCheckBox] = []
+        self._ch_val_labels: list[QLabel] = []
+
+        # Right mini legend panel
+        legend_frame = QFrame()
+        legend_frame.setFixedWidth(180)
+        legend_frame.setStyleSheet(
+            "QFrame { background-color: #161B22; border: 1px solid #30363D; border-radius: 5px; }"
+        )
+        v_leg = QVBoxLayout(legend_frame)
+        v_leg.setContentsMargins(8, 8, 8, 8)
+        v_leg.setSpacing(6)
+        lbl_hdr = QLabel("波形通道 (Channels)")
+        lbl_hdr.setStyleSheet("font-weight: 700; color: #8B949E; border: none;")
+        v_leg.addWidget(lbl_hdr)
+
+        for ch in self.channels:
+            curve = self.plot.plot(
+                pen=pg.mkPen(color=ch.color, width=1.6),
+                name=ch.name,
+                clipToView=True,
+                autoDownsample=True,
+            )
+            curve.setVisible(ch.visible)
+            self.curves.append(curve)
+
+            row = QHBoxLayout()
+            chk = QCheckBox(ch.name)
+            chk.setChecked(ch.visible)
+            chk.setStyleSheet(f"color: {ch.color}; font-weight: 600; border: none;")
+            chk.toggled.connect(lambda checked, idx=ch.index: self._toggle_channel(idx, checked))
+            unavailable = "未提供" in ch.name
+            chk.setEnabled(not unavailable)
+            val_lbl = QLabel("--")
+            val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            val_lbl.setStyleSheet(
+                "font-family: Consolas, monospace; font-size: 11px; color: #C9D1D9; border: none;"
+            )
+            row.addWidget(chk)
+            row.addWidget(val_lbl, 1)
+            v_leg.addLayout(row)
+            self._ch_checks.append(chk)
+            self._ch_val_labels.append(val_lbl)
+
+        v_leg.addStretch(1)
+
+        # Dual crosshair cursors
+        c_pen_v = pg.mkPen("#F59E0B", width=1.2, style=Qt.PenStyle.DashLine)
+        c_pen_h = pg.mkPen("#38BDF8", width=1.2, style=Qt.PenStyle.DashLine)
+        self.v_cur1 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen_v)
+        self.v_cur2 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen_v)
+        self.h_cur1 = pg.InfiniteLine(angle=0, movable=True, pen=c_pen_h)
+        self.h_cur2 = pg.InfiniteLine(angle=0, movable=True, pen=c_pen_h)
+        for line in (self.v_cur1, self.v_cur2, self.h_cur1, self.h_cur2):
+            line.setVisible(False)
+            line.sigPositionChanged.connect(self._update_cursor_readout)
+            self.plot.addItem(line, ignoreBounds=True)
+
+        body.addWidget(self.plot, 1)
+        body.addWidget(legend_frame)
+        root.addLayout(body, 1)
+
+    def refresh_plot(self) -> None:
+        if self._paused or self._offline_mode:
+            return
+        win_s = float(self.combo_window.currentData())
+        ts, data = self.controller.ring_buffer.get_window(win_s)
+        if ts.size == 0:
+            return
+        self._last_ts = ts
+        self._last_data = data
+        self._render_arrays(ts, data)
+
+    def _render_arrays(self, ts: np.ndarray, data: np.ndarray) -> None:
+        for i, curve in enumerate(self.curves):
+            if i < data.shape[0]:
+                if curve.isVisible():
+                    curve.setData(ts, data[i])
+                if ts.size > 0:
+                    self._ch_val_labels[i].setText(f"{float(data[i, -1]):.3f}")
+
+    def _toggle_channel(self, index: int, visible: bool) -> None:
+        if 0 <= index < len(self.curves):
+            self.curves[index].setVisible(visible)
+            if visible and self._last_ts.size > 0 and index < self._last_data.shape[0]:
+                self.curves[index].setData(self._last_ts, self._last_data[index])
+
+    def _on_pause_toggled(self, checked: bool) -> None:
+        self._paused = checked
+        if not checked and self._offline_mode:
+            self._offline_mode = False
+        self.btn_pause.setText("继续实时" if checked else "暂停")
+
+    def _on_auto_y_toggled(self, checked: bool) -> None:
+        self.plot.enableAutoRange(axis="y", enable=checked)
+
+    def _clear_scope(self) -> None:
+        self._offline_mode = False
+        self.controller.ring_buffer.clear()
+        self._last_ts = np.empty(0, dtype=np.float64)
+        self._last_data = np.empty((len(self.channels), 0), dtype=np.float32)
+        for curve in self.curves:
+            curve.setData([], [])
+        for lbl in self._ch_val_labels:
+            lbl.setText("0.00")
+
+    def _on_cursors_toggled(self, enabled: bool) -> None:
+        self.lbl_cursor.setVisible(enabled)
+        if enabled:
+            (x0, x1), (y0, y1) = self.plot.viewRange()
+            self.v_cur1.setPos(x0 + 0.25 * (x1 - x0))
+            self.v_cur2.setPos(x0 + 0.75 * (x1 - x0))
+            self.h_cur1.setPos(y0 + 0.25 * (y1 - y0))
+            self.h_cur2.setPos(y0 + 0.75 * (y1 - y0))
+        for line in (self.v_cur1, self.v_cur2, self.h_cur1, self.h_cur2):
+            line.setVisible(enabled)
+        if enabled:
+            self._update_cursor_readout()
+
+    def _update_cursor_readout(self) -> None:
+        t1 = float(self.v_cur1.value())
+        t2 = float(self.v_cur2.value())
+        y1 = float(self.h_cur1.value())
+        y2 = float(self.h_cur2.value())
+        dt = abs(t2 - t1)
+        dy = y2 - y1
+        freq_txt = f"{1.0 / dt:.2f} Hz" if dt > 1e-9 else "∞ Hz"
+        self.lbl_cursor.setText(
+            f"X1={t1:.4f}s  X2={t2:.4f}s  Δt={dt * 1000.0:.2f}ms ({freq_txt})   |   "
+            f"Y1={y1:.4f}  Y2={y2:.4f}  Δy={dy:+.4f}"
+        )
+
+    def _active_dataset(self) -> tuple[np.ndarray, np.ndarray]:
+        if self._offline_mode:
+            return self._offline_ts, self._offline_data
+        return self._last_ts, self._last_data
+
+    def _pick_channel_dialog(
+        self, title: str, include_ref: bool = False
+    ) -> tuple[int, int | None] | None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        lay = QVBoxLayout(dlg)
+
+        lay.addWidget(QLabel("选择反馈通道 (Signal):"))
+        cmb_sig = QComboBox()
+        for ch in self.channels:
+            cmb_sig.addItem(f"CH{ch.index} - {ch.name}", ch.index)
+        cmb_sig.setCurrentIndex(4)  # Vel_fb default
+        lay.addWidget(cmb_sig)
+
+        cmb_ref: QComboBox | None = None
+        if include_ref:
+            lay.addWidget(QLabel("参考目标通道 (Optional Reference):"))
+            cmb_ref = QComboBox()
+            cmb_ref.addItem("自动检测 (无参考通道)", -1)
+            for ch in self.channels:
+                cmb_ref.addItem(f"CH{ch.index} - {ch.name}", ch.index)
+            cmb_ref.setCurrentIndex(4)  # Vel_ref (index 3 + 1 offset)
+            lay.addWidget(cmb_ref)
+
+        row = QHBoxLayout()
+        btn_ok = QPushButton("分析")
+        btn_ok.setObjectName("primaryBtn")
+        btn_ok.clicked.connect(dlg.accept)
+        btn_cancel = QPushButton("取消")
+        btn_cancel.clicked.connect(dlg.reject)
+        row.addWidget(btn_ok)
+        row.addWidget(btn_cancel)
+        lay.addLayout(row)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        sig_idx = int(cmb_sig.currentData())
+        ref_idx = None
+        if cmb_ref is not None:
+            r = int(cmb_ref.currentData())
+            ref_idx = r if r >= 0 else None
+        return sig_idx, ref_idx
+
+    def _run_step_analysis(self) -> None:
+        ts, data = self._active_dataset()
+        if ts.size < 20:
+            QMessageBox.warning(self, "阶跃分析", "当前窗口数据点数不足，请先运行并采集一段阶跃响应。")
+            return
+        choice = self._pick_channel_dialog("阶跃响应指标分析", include_ref=True)
+        if choice is None:
+            return
+        sig_idx, ref_idx = choice
+        try:
+            ref_arr = data[ref_idx] if ref_idx is not None else None
+            m = analyze_step_response(ts, data[sig_idx], reference=ref_arr)
+            rise_txt = f"{m.rise_time_s * 1000.0:.2f} ms" if m.rise_time_s is not None else "N/A"
+            settle_txt = (
+                f"{m.settling_time_s * 1000.0:.2f} ms" if m.settling_time_s is not None else "未稳定"
+            )
+            sse_txt = f"{m.steady_state_error:.4f}" if m.steady_state_error is not None else "N/A"
+            msg = (
+                f"通道: {self.channels[sig_idx].name}\n"
+                f"阶跃时刻: {m.t_step_s:.4f} s\n"
+                f"初值 -> 稳态值: {m.initial_value:.4f} -> {m.final_value:.4f} (Δ={m.step_amplitude:+.4f})\n"
+                f"峰值: {m.peak_value:.4f}\n"
+                f"超调量 (Overshoot): {m.overshoot_pct:.2f} %\n"
+                f"上升时间 (10%~90%): {rise_txt}\n"
+                f"调节时间 (±2%): {settle_txt}\n"
+                f"稳态误差: {sse_txt}"
+            )
+            QMessageBox.information(self, "阶跃响应分析结果", msg)
+        except Exception as exc:
+            QMessageBox.warning(self, "分析失败", str(exc))
+
+    def _run_fft_analysis(self) -> None:
+        ts, data = self._active_dataset()
+        if ts.size < 32:
+            QMessageBox.warning(self, "FFT 频谱分析", "当前窗口数据点数不足。")
+            return
+        choice = self._pick_channel_dialog("FFT 频谱分析", include_ref=False)
+        if choice is None:
+            return
+        sig_idx, _ = choice
+        try:
+            res = compute_fft(ts, data[sig_idx])
+            dlg = FFTDialog(
+                title=self.channels[sig_idx].name,
+                freqs_hz=res.freqs_hz,
+                mag=res.magnitude,
+                mag_db=res.magnitude_db,
+                fs=res.sample_rate_hz,
+                peak_f=res.peak_freq_hz,
+                peak_mag=res.peak_magnitude,
+                parent=self,
+            )
+            dlg.exec()
+        except Exception as exc:
+            QMessageBox.warning(self, "FFT 计算失败", str(exc))
+
+    def _export_csv(self) -> None:
+        ts, data = self.controller.ring_buffer.get_all() if not self._offline_mode else self._active_dataset()
+        if ts.size == 0:
+            QMessageBox.warning(self, "导出 CSV", "当前没有可导出的波形数据。")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出波形 CSV", "servoscope_capture.csv", "CSV Files (*.csv)"
+        )
+        if not path:
+            return
+        names = [ch.name for ch in self.channels]
+        n = export_telemetry_csv(path, ts, data, names)
+        QMessageBox.information(self, "导出成功", f"已导出 {n} 行数据至:\n{path}")
+
+    def _load_csv(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "载入离线 CSV", "", "CSV Files (*.csv)"
+        )
+        if not path:
+            return
+        try:
+            ts, data, _names = load_telemetry_csv(path)
+            self._offline_ts = ts
+            self._offline_data = data
+            self._last_ts = ts
+            self._last_data = data
+            self._offline_mode = True
+            self.btn_pause.setChecked(True)
+            self._render_arrays(ts, data)
+            self.plot.autoRange()
+        except Exception as exc:
+            QMessageBox.warning(self, "载入 CSV 失败", str(exc))
+
+    def _arm_trigger(self) -> None:
+        ch_idx = int(self.combo_trig_ch.currentData())
+        edge = self.combo_trig_edge.currentData()
+        thresh = float(self.spin_trig_thresh.value())
+        pts = int(self.spin_trig_pts.value())
+        self.controller.arm_trigger_scope(ch_idx, edge, thresh, pts)
+
+    def handle_trigger_captures(self, captures: list[TriggerCaptureFrame]) -> None:
+        if not captures:
+            return
+        self._latest_trigger = captures[-1]
+        self.btn_view_trig.setEnabled(True)
+        self._show_latest_trigger()
+
+    def _show_latest_trigger(self) -> None:
+        if self._latest_trigger is None:
+            return
+        idx = self._latest_trigger.channel_index
+        name = self.channels[idx].name if 0 <= idx < len(self.channels) else f"CH{idx}"
+        dlg = TriggerCaptureDialog(self._latest_trigger, name, parent=self)
+        dlg.exec()
+
+    def active_dataset(self):
+        return self._active_dataset()
+
+    def set_track(self, track):
+        indices = {"position": (5, 6), "velocity": (3, 4), "current": (0, 1, 2), "all": tuple(range(8))}
+        if track not in indices:
+            raise ValueError("未知分轨")
+        for i, checkbox in enumerate(self._ch_checks):
+            checkbox.setChecked(i in indices[track] and checkbox.isEnabled())
+
+    def refresh_capabilities(self):
+        self.btn_arm.setEnabled(self.controller.protocol.capabilities.supports_trigger_scope)
+
+    def sync_channels(self):
+        self.channels = list(self.controller.param_manager.channels)
+        self.combo_trig_ch.clear()
+        for i, channel in enumerate(self.channels):
+            self.combo_trig_ch.addItem(channel.name, channel.index)
+            if i < len(self._ch_checks):
+                checkbox = self._ch_checks[i]
+                checkbox.setText(channel.name)
+                checkbox.setEnabled("未提供" not in channel.name)
+                checkbox.setChecked(channel.visible)
+                self.curves[i].setData([], [])
+        self._offline_mode = False
+        self._paused = False
+        self.btn_pause.setChecked(False)
+        self._last_ts = np.empty(0)
+        self._last_data = np.empty((len(self.channels), 0))
+        self.refresh_capabilities()
+
+===== FILE: src/servoscope/ui/servo_test_panel.py =====
+"""伺服测试控件绑定；状态机、安全监测和算法均由核心模块执行。"""
+from __future__ import annotations
+
+from dataclasses import asdict
+import json
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QTabWidget,
+    QPushButton, QDoubleSpinBox, QSpinBox, QComboBox, QLineEdit, QLabel, QPlainTextEdit,
+    QProgressBar, QFileDialog)
+from servoscope.protocol import ControlMode
+from servoscope.core.servo_tests import (ServoTestRunner, SafetyLimits, StepTestConfig,
+                                        EnduranceConfig, BodeTestConfig, IdentificationConfig)
+
+
+class ServoTestPanel(QWidget):
+    progress = Signal(float, str)
+
+    def __init__(self, controller, selected_ids=None, dataset_provider=None, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self.selected_ids = selected_ids or (lambda: [controller.focused_id])
+        self.dataset_provider = dataset_provider
+        self.runner = ServoTestRunner(controller, self.progress.emit)
+        self._shown_result = None
+        root = QVBoxLayout(self)
+        root.addWidget(QLabel("测试选中多轴总控中勾选的节点；测试结束、取消或越限后限流停机。"))
+        safety = QHBoxLayout()
+        self.max_current = self._number(.001, 1000, 5)
+        self.max_error = self._number(.001, 65535, 100)
+        self.telemetry_timeout = self._number(.05, 10, .5)
+        for title, widget in (("电流护栏A", self.max_current), ("跟偏护栏rad", self.max_error), ("遥测超时s", self.telemetry_timeout)):
+            safety.addWidget(QLabel(title))
+            safety.addWidget(widget)
+        root.addLayout(safety)
+        self.test_tabs = QTabWidget()
+        root.addWidget(self.test_tabs)
+        self._build_step()
+        self._build_endurance()
+        self._build_bode()
+        self._build_identification()
+        extensions = QHBoxLayout()
+        self.extension_buttons = []
+        for title, capability, action in (("机械记零", "supports_zero_position", controller.zero_position),
+                ("电机/编码器校准", "supports_calibrate", controller.calibrate_motor),
+                ("清故障", "supports_clear_fault", controller.clear_fault),
+                ("固件参数辨识", "supports_param_id", controller.start_param_identification),
+                ("齿槽校准", "supports_cogging_calib", controller.start_cogging_calibration)):
+            button = QPushButton(title)
+            button.clicked.connect(action)
+            extensions.addWidget(button)
+            self.extension_buttons.append((button, capability))
+        root.addLayout(extensions)
+        actions = QHBoxLayout()
+        self.btn_run = QPushButton("开始当前测试")
+        self.btn_cancel = QPushButton("取消并停机")
+        self.btn_export = QPushButton("导出 Markdown 报告")
+        self.btn_run.clicked.connect(self._start)
+        self.btn_cancel.clicked.connect(self.runner.cancel)
+        self.btn_export.clicked.connect(self._export)
+        for button in (self.btn_run, self.btn_cancel, self.btn_export):
+            actions.addWidget(button)
+        root.addLayout(actions)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.status = QLabel("等待测试")
+        root.addWidget(self.progress_bar)
+        root.addWidget(self.status)
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        root.addWidget(self.output, 1)
+        self.progress.connect(self._progress)
+        self.refresh()
+
+    @staticmethod
+    def _number(lo, hi, value):
+        widget = QDoubleSpinBox()
+        widget.setDecimals(3)
+        widget.setRange(lo, hi)
+        widget.setValue(value)
+        return widget
+
+    def _page(self, title):
+        page = QWidget()
+        form = QFormLayout(page)
+        self.test_tabs.addTab(page, title)
+        return form
+
+    def _build_step(self):
+        form = self._page("阶跃评估")
+        self.step_origin = self._number(-32768, 32767, 0)
+        self.step_amplitude = self._number(-32768, 32767, 5)
+        self.step_settle = self._number(.05, 3600, .5)
+        self.step_duration = self._number(.1, 3600, 2)
+        self.step_overshoot = self._number(0, 1000, 30)
+        self.step_error = self._number(0, 65535, .2)
+        self.step_max_settling = self._number(.01, 3600, 2)
+        for title, widget in (("归位rad", self.step_origin), ("阶跃幅值rad", self.step_amplitude),
+                ("静置s", self.step_settle), ("采集s", self.step_duration), ("最大超调%", self.step_overshoot),
+                ("稳态误差容限rad", self.step_error), ("调节时间容限s", self.step_max_settling)):
+            form.addRow(title, widget)
+
+    def _build_endurance(self):
+        form = self._page("往复耐久")
+        self.point_a = self._number(-32768, 32767, 0)
+        self.point_b = self._number(-32768, 32767, 5)
+        self.cycles = QSpinBox()
+        self.cycles.setRange(1, 1000000)
+        self.cycles.setValue(10)
+        self.dwell = self._number(.05, 3600, 1)
+        self.endpoint_tolerance = self._number(0, 65535, .2)
+        for title, widget in (("A点rad", self.point_a), ("B点rad", self.point_b), ("往复轮数", self.cycles),
+                              ("端点驻留s", self.dwell), ("端点容限rad", self.endpoint_tolerance)):
+            form.addRow(title, widget)
+
+    def _build_bode(self):
+        form = self._page("扫频 Bode")
+        self.bode_mode = QComboBox()
+        for title, mode in (("速度", ControlMode.VELOCITY), ("位置", ControlMode.POSITION), ("电流", ControlMode.TORQUE_IQ)):
+            self.bode_mode.addItem(title, mode)
+        self.frequencies = QLineEdit("0.5,1,2,5,10")
+        self.bode_amplitude = self._number(.01, 1000, 5)
+        self.bode_offset = self._number(-1000, 1000, 0)
+        self.bode_settle_cycles = QSpinBox()
+        self.bode_settle_cycles.setRange(0, 100)
+        self.bode_settle_cycles.setValue(2)
+        self.bode_measure_cycles = QSpinBox()
+        self.bode_measure_cycles.setRange(2, 100)
+        self.bode_measure_cycles.setValue(4)
+        for title, widget in (("模式", self.bode_mode), ("频点Hz（逗号分隔）", self.frequencies),
+                              ("幅值", self.bode_amplitude), ("偏置", self.bode_offset),
+                              ("稳定周期数", self.bode_settle_cycles), ("测量周期数", self.bode_measure_cycles)):
+            form.addRow(title, widget)
+
+    def _build_identification(self):
+        form = self._page("惯量/摩擦/齿槽")
+        self.identification_kind = QComboBox()
+        for title, key in (("等效惯量与摩擦", "inertia"), ("库仑/粘滞摩擦", "friction"), ("齿槽空间阶次", "cogging")):
+            self.identification_kind.addItem(title, key)
+        self.identification_speed = self._number(.1, 1000, 10)
+        self.identification_frequency = self._number(.01, 10, .5)
+        self.identification_duration = self._number(.1, 3600, 10)
+        self.torque_constant = QLineEdit()
+        self.torque_constant.setPlaceholderText("留空输出 J/Kt、B/Kt；填写 Nm/A 则换算 SI 单位")
+        self.offline_window = self._number(.1, 3600, 10)
+        for title, widget in (("分析类型", self.identification_kind), ("速度幅值rad/s", self.identification_speed),
+                ("激励频率Hz", self.identification_frequency), ("实时采集s", self.identification_duration),
+                ("转矩常数Kt", self.torque_constant), ("最近波形时窗s", self.offline_window)):
+            form.addRow(title, widget)
+        self.btn_offline = QPushButton("分析勾选轴最近波形")
+        self.btn_scope_offline = QPushButton("分析单轴示波器当前数据（含暂停/导入）")
+        self.btn_offline.clicked.connect(lambda: self._offline(False))
+        self.btn_scope_offline.clicked.connect(lambda: self._offline(True))
+        form.addRow(self.btn_offline)
+        form.addRow(self.btn_scope_offline)
+
+    def _limits(self):
+        return SafetyLimits(self.max_current.value(), self.max_error.value(), self.telemetry_timeout.value())
+
+    def _kt(self):
+        return float(self.torque_constant.text()) if self.torque_constant.text().strip() else None
+
+    def _start(self):
+        try:
+            ids, safety = self.selected_ids(), self._limits()
+            if not ids:
+                raise ValueError("请先勾选测试轴")
+            index = self.test_tabs.currentIndex()
+            if index == 0:
+                name = "step"
+                cfg = StepTestConfig(ids, self.step_origin.value(), self.step_amplitude.value(), self.step_settle.value(),
+                    self.step_duration.value(), self.step_overshoot.value(), self.step_error.value(), self.step_max_settling.value(), safety)
+            elif index == 1:
+                name = "endurance"
+                cfg = EnduranceConfig(ids, self.point_a.value(), self.point_b.value(), self.cycles.value(),
+                                      self.dwell.value(), self.endpoint_tolerance.value(), safety)
+            elif index == 2:
+                name = "bode"
+                cfg = BodeTestConfig(ids, self.bode_mode.currentData(), [float(f.strip()) for f in self.frequencies.text().split(",")],
+                    self.bode_amplitude.value(), self.bode_offset.value(), self.bode_settle_cycles.value(), self.bode_measure_cycles.value(), safety)
+            else:
+                name = "identification"
+                cfg = IdentificationConfig(ids, self.identification_kind.currentData(), self.identification_speed.value(),
+                    self.identification_frequency.value(), self.identification_duration.value(), self._kt(), safety)
+            self.runner.start(name, cfg)
+        except Exception as exc:
+            self.status.setText(str(exc))
+
+    def _offline(self, scope):
+        try:
+            if self.runner.running:
+                raise ValueError("请先结束正在运行的测试")
+            ids = [self.controller.focused_id] if scope else self.selected_ids()
+            datasets = {ids[0]: self.dataset_provider()} if scope and self.dataset_provider else None
+            result = self.runner.analyze_recent(self.identification_kind.currentData(), ids, self.offline_window.value(), self._kt(), datasets)
+            if datasets is not None:
+                self.runner.result = result
+                self.runner.results.append(result)
+            self._display(result)
+        except Exception as exc:
+            self.status.setText(str(exc))
+
+    def _progress(self, progress, status):
+        self.progress_bar.setValue(round(progress * 100))
+        self.status.setText(status)
+
+    def _display(self, result):
+        self._shown_result = result
+        self.output.setPlainText(json.dumps(asdict(result), ensure_ascii=False, indent=2,
+                                           default=lambda value: value.tolist()))
+        self.status.setText(("PASS：" if result.passed else "FAIL：") + result.status)
+
+    def _export(self):
+        path, _ = QFileDialog.getSaveFileName(self, "导出测试报告", "伺服测试报告.md", "Markdown (*.md)")
+        if path:
+            try:
+                self.runner.export_markdown_report(path)
+                self.status.setText("已导出：" + path)
+            except Exception as exc:
+                self.status.setText(str(exc))
+
+    def refresh(self):
+        self.btn_run.setEnabled(not self.runner.running)
+        self.btn_cancel.setEnabled(self.runner.running)
+        for button, capability in self.extension_buttons:
+            button.setEnabled(not self.runner.running and getattr(self.controller.protocol.capabilities, capability))
+        if not self.runner.running and self.runner.result is not None and self.runner.result is not self._shown_result:
+            self._display(self.runner.result)
+
+===== FILE: src/servoscope/ui/terminal_panel.py =====
+from __future__ import annotations
+
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QHBoxLayout,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from servoscope.core import ServoController
+
+
+class TerminalPanel(QWidget):
+    """Timestamped event log viewer + raw Hex/ASCII manual command sender."""
+
+    def __init__(self, controller: ServoController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
+
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(1000)
+        self.log_view.setFont(QFont("Consolas", 10))
+        layout.addWidget(self.log_view, 1)
+
+        row_tx = QHBoxLayout()
+        self.edit_tx = QLineEdit()
+        self.edit_tx.setPlaceholderText("输入调试指令 (Hex 例如 ID3 点名: 55 AA 01 03 30 34)")
+        self.edit_tx.returnPressed.connect(self._send_manual)
+
+        self.chk_hex = QCheckBox("Hex")
+        self.chk_hex.setChecked(True)
+
+        btn_send = QPushButton("发送")
+        btn_send.clicked.connect(self._send_manual)
+
+        btn_clear = QPushButton("清空")
+        btn_clear.clicked.connect(self.log_view.clear)
+
+        row_tx.addWidget(self.edit_tx, 1)
+        row_tx.addWidget(self.chk_hex)
+        row_tx.addWidget(btn_send)
+        row_tx.addWidget(btn_clear)
+        layout.addLayout(row_tx)
+
+    def append_logs(self, entries: list[tuple[str, str]]) -> None:
+        for ts, msg in entries:
+            self.log_view.appendPlainText(f"[{ts}] {msg}")
+
+    def _send_manual(self) -> None:
+        raw_text = self.edit_tx.text().strip()
+        if not raw_text:
+            return
+        try:
+            if self.chk_hex.isChecked():
+                cleaned = raw_text.replace(",", " ").replace("0x", "").replace("0X", "")
+                payload = bytes.fromhex(cleaned)
+                self.controller.send_raw(payload)
+                self.log_view.appendPlainText(f"[TX HEX] {payload.hex(' ').upper()}")
+            else:
+                payload = (raw_text + "\n").encode("utf-8")
+                self.controller.send_raw(payload)
+                self.log_view.appendPlainText(f"[TX TXT] {raw_text}")
+            self.edit_tx.clear()
+        except ValueError as exc:
+            self.log_view.appendPlainText(f"[ERR] Invalid Hex input: {exc}")
+
+===== FILE: src/servoscope/ui/theme.py =====
+from __future__ import annotations
+
+DARK_STYLESHEET = """
+QMainWindow, QDialog {
+    background-color: #0D1117;
+    color: #E6EDF3;
+    font-family: "Segoe UI", "Inter", "Noto Sans CJK SC", sans-serif;
+    font-size: 12px;
+}
+
+QWidget {
+    color: #E6EDF3;
+}
+
+QGroupBox {
+    background-color: #161B22;
+    border: 1px solid #30363D;
+    border-radius: 6px;
+    margin-top: 10px;
+    padding: 8px;
+    font-weight: 600;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 4px;
+    color: #8B949E;
+}
+
+QPushButton {
+    background-color: #21262D;
+    border: 1px solid #30363D;
+    border-radius: 5px;
+    padding: 5px 10px;
+    color: #E6EDF3;
+    font-weight: 500;
+}
+
+QPushButton:hover {
+    background-color: #30363D;
+    border-color: #8B949E;
+}
+
+QPushButton:pressed {
+    background-color: #161B22;
+}
+
+QPushButton:disabled {
+    background-color: #161B22;
+    color: #484F58;
+    border-color: #21262D;
+}
+
+QPushButton#primaryBtn {
+    background-color: #1F6FEB;
+    border-color: #388BFD;
+    color: #FFFFFF;
+}
+
+QPushButton#primaryBtn:hover {
+    background-color: #388BFD;
+}
+
+QPushButton#successBtn {
+    background-color: #238636;
+    border-color: #2EA043;
+    color: #FFFFFF;
+}
+
+QPushButton#successBtn:hover {
+    background-color: #2EA043;
+}
+
+QPushButton#estopBtn {
+    background-color: #DA3633;
+    border: 2px solid #F85149;
+    border-radius: 6px;
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: 800;
+    padding: 6px 16px;
+}
+
+QPushButton#estopBtn:hover {
+    background-color: #F85149;
+}
+
+QPushButton#estopBtn:pressed {
+    background-color: #B62324;
+}
+
+QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
+    background-color: #0D1117;
+    border: 1px solid #30363D;
+    border-radius: 4px;
+    padding: 4px 6px;
+    color: #E6EDF3;
+    selection-background-color: #1F6FEB;
+}
+
+QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {
+    border-color: #58A6FF;
+}
+
+QTreeWidget, QPlainTextEdit {
+    background-color: #0D1117;
+    border: 1px solid #30363D;
+    border-radius: 4px;
+    alternate-background-color: #131922;
+}
+
+QHeaderView::section {
+    background-color: #161B22;
+    color: #8B949E;
+    border: none;
+    border-right: 1px solid #21262D;
+    border-bottom: 1px solid #30363D;
+    padding: 4px 6px;
+    font-weight: 600;
+}
+
+QTabWidget::pane {
+    border: 1px solid #30363D;
+    border-radius: 4px;
+    background-color: #161B22;
+}
+
+QTabBar::tab {
+    background-color: #0D1117;
+    color: #8B949E;
+    border: 1px solid #30363D;
+    padding: 6px 14px;
+    margin-right: 2px;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+}
+
+QTabBar::tab:selected {
+    background-color: #161B22;
+    color: #E6EDF3;
+    border-bottom-color: #161B22;
+    font-weight: 600;
+}
+
+QSplitter::handle {
+    background-color: #21262D;
+    width: 3px;
+}
+
+QLabel#badge {
+    background-color: #161B22;
+    border: 1px solid #30363D;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-family: "JetBrains Mono", "Consolas", monospace;
+    font-weight: 600;
+}
+
+QStatusBar {
+    background-color: #161B22;
+    border-top: 1px solid #30363D;
+    color: #8B949E;
+}
+"""
+

@@ -6,6 +6,7 @@ from .base import (
     ParamResponse,
     ProtocolEvent,
     ProtocolStats,
+    ProtocolCapabilities,
     SystemCommand,
     TelemetryFrame,
     TriggerCaptureFrame,
@@ -16,10 +17,12 @@ from .crc import crc16_modbus
 from .default_binary import DefaultBinaryProtocol, MsgId
 from .justfloat import JustFloatProtocol
 from .g491 import G491Protocol
+from .f503_rtt import F503RttProtocol
 
 # Registry shown in UI protocol dropdown. Add your custom MCU protocol here!
 PROTOCOL_REGISTRY: dict[str, type[BaseProtocol]] = {
     "g491": G491Protocol,
+    "f503_rtt": F503RttProtocol,
     "default_binary": DefaultBinaryProtocol,
     "justfloat": JustFloatProtocol,
 }
@@ -36,6 +39,7 @@ __all__ = [
     "ParamResponse",
     "ProtocolEvent",
     "ProtocolStats",
+    "ProtocolCapabilities",
     "SystemCommand",
     "TelemetryFrame",
     "TriggerCaptureFrame",

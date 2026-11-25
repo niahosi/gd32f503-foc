@@ -232,3 +232,26 @@ class ParamManager:
             self.set_edit_value(pid, val)
             updated += 1
         return updated
+
+    def export_c_header(self, path: Path | str) -> None:
+        """导出当前编辑值；名称只使用合法的 C11 标识符，冲突加寄存器编号。"""
+        import math
+        lines = ["/* ServoScope 参数导出；请核对单位与固件比例。 */", "#pragma once", ""]
+        used = set()
+        for meta in self.ordered_params():
+            name = "SERVO_" + re.sub(r"[^A-Za-z0-9_]", "_", meta.name).upper()
+            if name in used:
+                name += f"_{meta.param_id:04X}"
+            used.add(name)
+            value = meta.edit_value
+            if not math.isfinite(value):
+                raise ValueError(f"参数 {meta.name} 不是有限数")
+            if meta.dtype in ("uint32", "int32"):
+                number = str(round(value)) + ("U" if meta.dtype == "uint32" else "")
+            else:
+                number = format(value, ".9g")
+                if "." not in number and "e" not in number.lower():
+                    number += ".0"
+                number += "f"
+            lines.append(f"#define {name} ({number})")
+        Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")

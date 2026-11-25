@@ -181,7 +181,7 @@ void testFrames()
     for (auto byte : in)
         if (decoder.push(byte, 1))
             ++frames;
-    check(frames == 2 && decoder.size() == 6, "分包粘包应逐帧提取");
+    check(frames == 2 && decoder.expected == 6, "分包粘包应逐帧提取");
     decoder.push(0x55, 2);
     decoder.push(0xAA, 2);
     decoder.push(70, 2);
@@ -194,7 +194,7 @@ void testFrames()
     unsigned done = 0;
     for (auto byte : boot)
         done += decoder.push(byte, 21);
-    check(done == 1 && decoder.size() == 14, "升级透传帧应使用固定 14 字节组帧");
+    check(done == 1 && decoder.expected == 14, "升级透传帧应使用固定 14 字节组帧");
 }
 void markReady()
 {
@@ -233,7 +233,7 @@ void testReferences()
     axis.command.mode = Axis::State::Position;
     axis.command.pos_tgt_rad = 20;
     axis.controlTick();
-    check(axis.trap_traj.state().vel_ref_rad_s > 5, "进入位置模式应继承机械速度");
+    check(axis.trap_traj.state.vel_ref_rad_s > 5, "进入位置模式应继承机械速度");
 }
 void testOuterPlant(Axis::State mode)
 {

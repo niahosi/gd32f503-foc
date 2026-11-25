@@ -35,7 +35,7 @@ InlayHints:
 
 ---
 If:
-  PathMatch: third_party/.*|platform/gd32f503/generated/.*|archive/.*
+  PathMatch: third_party/.*|firmware/bsp/gd32f503/generated/.*|archive/.*
 Diagnostics:
   Suppress: "*"
   ClangTidy:

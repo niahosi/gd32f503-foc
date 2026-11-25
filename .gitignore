@@ -38,3 +38,6 @@ __pycache__/
 *.jdebug.user
 .DS_Store
 Thumbs.db
+
+# Windows 下载附加标记
+*:Zone.Identifier

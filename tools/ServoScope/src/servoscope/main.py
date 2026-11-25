@@ -7,11 +7,13 @@ from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import QApplication
 
 from servoscope.ui import DARK_STYLESHEET, MainWindow
+from servoscope.ui.中文界面 import install_chinese
 
 
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("ServoScope")
+    install_chinese(app)
     app.setStyleSheet(DARK_STYLESHEET)
 
     window = MainWindow()
@@ -30,7 +32,11 @@ def main() -> int:
                 "mode": int(window.control_panel.current_mode()),
                 "position_only": window.control_panel.combo_mode.count() == 2,
                 "live_send": window.control_panel.chk_live_send.isChecked(),
-                "jlink_panel": window.main_tabs.count() == 2,
+                "jlink_panel": (window.main_tabs.count() == 4 and
+                    window.main_tabs.widget(3) is window.programmer_panel),
+                "main_tabs": [window.main_tabs.tabText(i) for i in range(window.main_tabs.count())],
+                "multi_axis_panel": window.main_tabs.widget(1) is window.multi_axis_panel,
+                "servo_test_panel": window.main_tabs.widget(2) is window.servo_test_panel,
                 "default_device_id": window.spin_device_id.value(),
                 "jlink_path": window.programmer_panel.exe.text(),
                 "firmware_folder": window.programmer_panel.firmware.text(),

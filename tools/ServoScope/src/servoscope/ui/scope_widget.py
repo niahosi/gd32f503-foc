@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import math
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSpinBox,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -30,6 +33,42 @@ from servoscope.core import (
 from servoscope.protocol import TriggerCaptureFrame, TriggerEdge
 
 
+TRI_RAIL_DEFS: tuple[tuple[str, str, tuple[int, ...]], ...] = (
+    ("位置环", "rad", (5, 6)),
+    ("速度环", "rad/s", (3, 4)),
+    ("电流环", "A", (0, 1, 2)),
+)
+
+
+def _style_plot_item(
+    plot_item: pg.PlotItem,
+    title: str | None = None,
+    left_label: str = "",
+    show_bottom: bool = True,
+) -> None:
+    if title:
+        plot_item.setTitle(
+            f"<span style='color:#94A3B8;font-size:9pt;font-weight:700'>{title}</span>"
+        )
+    if left_label:
+        plot_item.setLabel("left", left_label, color="#8B98AB")
+    if show_bottom:
+        plot_item.setLabel("bottom", "时间", units="s", color="#8B98AB")
+    else:
+        plot_item.showAxis("bottom", False)
+    plot_item.showGrid(x=True, y=True, alpha=0.18)
+    plot_item.setClipToView(True)
+    plot_item.setDownsampling(auto=True, mode="peak")
+    vb = plot_item.getViewBox()
+    if vb is not None:
+        vb.setBackgroundColor("#0B0F17")
+    for axis_name in ("left", "bottom"):
+        ax = plot_item.getAxis(axis_name)
+        if ax is not None:
+            ax.setPen(pg.mkPen("#242E40"))
+            ax.setTextPen(pg.mkPen("#8B98AB"))
+
+
 class FFTDialog(QDialog):
     def __init__(
         self,
@@ -43,36 +82,43 @@ class FFTDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"FFT 频谱分析 - {title}")
-        self.resize(760, 440)
+        self.setWindowTitle(f"FFT 频谱分析 — {title}")
+        self.resize(780, 460)
         self._freqs = freqs_hz
         self._mag = mag
         self._mag_db = mag_db
 
         layout = QVBoxLayout(self)
-        top = QHBoxLayout()
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
+
+        header = QFrame()
+        header.setObjectName("SubBar")
+        top = QHBoxLayout(header)
+        top.setContentsMargins(10, 6, 10, 6)
         info = QLabel(
-            f"采样率 Fs ≈ {fs:.1f} Hz  |  主频峰值: {peak_f:.2f} Hz (幅值 {peak_mag:.4f})"
+            f"采样率 Fs ≈ {fs:.1f} Hz   |   主频峰值: {peak_f:.2f} Hz  (幅值 {peak_mag:.4f})"
         )
+        info.setObjectName("badge")
         self.chk_db = QCheckBox("对数幅值 (dB)")
         self.chk_db.toggled.connect(self._update_curve)
         top.addWidget(info, 1)
         top.addWidget(self.chk_db)
-        layout.addLayout(top)
+        layout.addWidget(header)
 
         self.plot = pg.PlotWidget()
-        self.plot.showGrid(x=True, y=True, alpha=0.25)
-        self.plot.setLabel("bottom", "Frequency", units="Hz")
+        _style_plot_item(self.plot.getPlotItem(), left_label="幅值", show_bottom=True)
+        self.plot.setLabel("bottom", "频率", units="Hz", color="#8B98AB")
         self.curve = self.plot.plot(pen=pg.mkPen("#38BDF8", width=1.8))
         layout.addWidget(self.plot, 1)
         self._update_curve()
 
     def _update_curve(self) -> None:
         if self.chk_db.isChecked():
-            self.plot.setLabel("left", "Magnitude", units="dB")
+            self.plot.setLabel("left", "幅值", units="dB", color="#8B98AB")
             self.curve.setData(self._freqs, self._mag_db)
         else:
-            self.plot.setLabel("left", "Amplitude")
+            self.plot.setLabel("left", "幅值", color="#8B98AB")
             self.curve.setData(self._freqs, self._mag)
 
 
@@ -84,34 +130,37 @@ class TriggerCaptureDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"单次触发高速录波 - {channel_name}")
-        self.resize(780, 440)
+        self.setWindowTitle(f"单次触发高速录波 — {channel_name}")
+        self.resize(800, 460)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
 
         n = len(capture.samples)
         t_ms = np.arange(n, dtype=np.float64) * (1000.0 / max(1.0, capture.sample_rate_hz))
         y = np.asarray(capture.samples, dtype=np.float64)
 
         lbl = QLabel(
-            f"通道: {channel_name}  |  采样率: {capture.sample_rate_hz:.0f} Hz  |  点数: {n}"
+            f"通道: {channel_name}   |   采样率: {capture.sample_rate_hz:.0f} Hz   |   点数: {n}"
         )
+        lbl.setObjectName("badge")
         layout.addWidget(lbl)
 
         plot = pg.PlotWidget()
-        plot.showGrid(x=True, y=True, alpha=0.25)
-        plot.setLabel("bottom", "Time", units="ms")
-        plot.setLabel("left", channel_name)
-        plot.plot(t_ms, y, pen=pg.mkPen("#FBBF24", width=2.0))
+        _style_plot_item(plot.getPlotItem(), left_label=channel_name, show_bottom=True)
+        plot.setLabel("bottom", "时间", units="ms", color="#8B98AB")
+        plot.plot(t_ms, y, pen=pg.mkPen("#F59E0B", width=2.0))
         layout.addWidget(plot, 1)
 
 
 class ScopeWidget(QWidget):
-    """High-speed multi-channel PyQtGraph oscilloscope with cursors, FFT, step metrics, CSV & Trigger Scope."""
+    """Logic 2 dark precision + ODrive 3-rail synchronized split oscilloscope."""
 
     def __init__(self, controller: ServoController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.controller = controller
-        self.channels: list[ChannelConfig] = list(controller.param_manager.channels)
+        with self.controller.state_lock:
+            self.channels: list[ChannelConfig] = list(controller.param_manager.channels)
         self._paused = False
         self._offline_mode = False
         self._offline_ts = np.empty(0, dtype=np.float64)
@@ -119,42 +168,81 @@ class ScopeWidget(QWidget):
         self._last_ts = np.empty(0, dtype=np.float64)
         self._last_data = np.empty((len(self.channels), 0), dtype=np.float32)
         self._latest_trigger: TriggerCaptureFrame | None = None
+        self._tri_mode = True
+        self._syncing_cursors = False
 
-        pg.setConfigOptions(antialias=False, background="#0D1117", foreground="#C9D1D9")
+        pg.setConfigOptions(antialias=False, background="#0A0D12", foreground="#8B98AB")
         self._build_ui()
+        self.set_track("tri")
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(4, 4, 4, 4)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(6)
 
-        # --- Toolbar Row 1: Scope Controls & Analysis ---
-        bar1 = QHBoxLayout()
+        # --- Toolbar Row 1: Mode Switch + Scope Controls + Analysis ---
+        bar_frame = QFrame()
+        bar_frame.setObjectName("SubBar")
+        bar1 = QHBoxLayout(bar_frame)
+        bar1.setContentsMargins(8, 5, 8, 5)
         bar1.setSpacing(6)
+
+        # Segmented view switcher: ODrive 3-Rail vs Single Overlay
+        self.btn_view_tri = QPushButton("三环分轨")
+        self.btn_view_tri.setObjectName("SegmentBtn")
+        self.btn_view_tri.setCheckable(True)
+        self.btn_view_tri.setChecked(True)
+
+        self.btn_view_single = QPushButton("单图叠加")
+        self.btn_view_single.setObjectName("SegmentBtn")
+        self.btn_view_single.setCheckable(True)
+
+        self._view_btn_group = QButtonGroup(self)
+        self._view_btn_group.addButton(self.btn_view_tri)
+        self._view_btn_group.addButton(self.btn_view_single)
+        self.btn_view_tri.clicked.connect(lambda: self._select_track_combo("tri"))
+        self.btn_view_single.clicked.connect(lambda: self._select_track_combo("all"))
+
+        self.combo_track = QComboBox()
+        for title, track in (
+            ("三环分轨", "tri"),
+            ("全部通道", "all"),
+            ("位置轨", "position"),
+            ("速度轨", "velocity"),
+            ("电流轨", "current"),
+        ):
+            self.combo_track.addItem(title, track)
+        self.combo_track.currentIndexChanged.connect(self._on_track_combo_changed)
+        self.combo_track.setFixedWidth(92)
 
         self.btn_pause = QPushButton("暂停")
         self.btn_pause.setCheckable(True)
         self.btn_pause.toggled.connect(self._on_pause_toggled)
 
-        btn_clear = QPushButton("清空波形")
+        btn_clear = QPushButton("清屏")
         btn_clear.clicked.connect(self._clear_scope)
 
         self.combo_window = QComboBox()
         for sec in (0.5, 2.0, 5.0, 10.0, 30.0):
             self.combo_window.addItem(f"{sec:g} s", sec)
         self.combo_window.setCurrentIndex(2)  # 5s default
+        self.combo_window.setFixedWidth(68)
 
-        self.chk_auto_y = QCheckBox("Y自动缩放")
+        self.chk_auto_y = QCheckBox("Y自动")
         self.chk_auto_y.setChecked(True)
         self.chk_auto_y.toggled.connect(self._on_auto_y_toggled)
 
-        self.chk_cursors = QCheckBox("双十字游标")
+        self.chk_cursors = QCheckBox("游标")
         self.chk_cursors.toggled.connect(self._on_cursors_toggled)
+
+        self.btn_trig_toggle = QPushButton("触发录波 ▾")
+        self.btn_trig_toggle.setCheckable(True)
+        self.btn_trig_toggle.setChecked(False)
 
         btn_step = QPushButton("阶跃指标")
         btn_step.clicked.connect(self._run_step_analysis)
 
-        btn_fft = QPushButton("FFT 频谱")
+        btn_fft = QPushButton("频谱分析")
         btn_fft.clicked.connect(self._run_fft_analysis)
 
         btn_export = QPushButton("导出 CSV")
@@ -163,32 +251,45 @@ class ScopeWidget(QWidget):
         btn_load = QPushButton("载入 CSV")
         btn_load.clicked.connect(self._load_csv)
 
+        bar1.addWidget(self.btn_view_tri)
+        bar1.addWidget(self.btn_view_single)
+        bar1.addWidget(self.combo_track)
         bar1.addWidget(self.btn_pause)
         bar1.addWidget(btn_clear)
-        bar1.addWidget(QLabel("时间窗:"))
+        bar1.addWidget(QLabel("窗:"))
         bar1.addWidget(self.combo_window)
         bar1.addWidget(self.chk_auto_y)
         bar1.addWidget(self.chk_cursors)
         bar1.addStretch(1)
+        bar1.addWidget(self.btn_trig_toggle)
         bar1.addWidget(btn_step)
         bar1.addWidget(btn_fft)
         bar1.addWidget(btn_export)
         bar1.addWidget(btn_load)
-        root.addLayout(bar1)
+        root.addWidget(bar_frame)
 
-        # --- Toolbar Row 2: Single-Shot High-Speed Trigger Scope ---
-        bar2 = QHBoxLayout()
+        # --- Toolbar Row 2: Collapsible Trigger Scope Drawer ---
+        self._trig_frame = QFrame()
+        self._trig_frame.setObjectName("SubBar")
+        self._trig_frame.setVisible(False)
+        self.btn_trig_toggle.toggled.connect(self._trig_frame.setVisible)
+
+        bar2 = QHBoxLayout(self._trig_frame)
+        bar2.setContentsMargins(8, 5, 8, 5)
         bar2.setSpacing(6)
-        bar2.addWidget(QLabel("触发录波:"))
+        lbl_t = QLabel("单次触发录波")
+        lbl_t.setObjectName("SectionTitle")
+        bar2.addWidget(lbl_t)
 
         self.combo_trig_ch = QComboBox()
         for ch in self.channels:
             self.combo_trig_ch.addItem(f"CH{ch.index} {ch.name}", ch.index)
-        self.combo_trig_ch.setCurrentIndex(1)  # Iq_fb
+        if self.combo_trig_ch.count() > 1:
+            self.combo_trig_ch.setCurrentIndex(1)
 
         self.combo_trig_edge = QComboBox()
-        self.combo_trig_edge.addItem("上升沿 (Rising)", TriggerEdge.RISING)
-        self.combo_trig_edge.addItem("下降沿 (Falling)", TriggerEdge.FALLING)
+        self.combo_trig_edge.addItem("上升沿", TriggerEdge.RISING)
+        self.combo_trig_edge.addItem("下降沿", TriggerEdge.FALLING)
 
         self.spin_trig_thresh = QDoubleSpinBox()
         self.spin_trig_thresh.setRange(-1000.0, 1000.0)
@@ -200,10 +301,10 @@ class ScopeWidget(QWidget):
         self.spin_trig_pts.setSingleStep(128)
         self.spin_trig_pts.setValue(512)
 
-        btn_arm = QPushButton("单次触发布防 (Arm)")
-        btn_arm.clicked.connect(self._arm_trigger)
-        btn_arm.setEnabled(False)
-        btn_arm.setToolTip("当前固件没有串口高速录波命令，使用状态轮询或 Ozone。")
+        self.btn_arm = QPushButton("单次触发布防")
+        self.btn_arm.clicked.connect(self._arm_trigger)
+        self.btn_arm.setEnabled(False)
+        self.btn_arm.setToolTip("当前固件没有串口高速录波命令，使用状态轮询、RTT 或 Ozone。")
 
         self.btn_view_trig = QPushButton("查看最近录波")
         self.btn_view_trig.setEnabled(False)
@@ -215,79 +316,134 @@ class ScopeWidget(QWidget):
         bar2.addWidget(self.spin_trig_thresh)
         bar2.addWidget(QLabel("点数:"))
         bar2.addWidget(self.spin_trig_pts)
-        bar2.addWidget(btn_arm)
+        bar2.addWidget(self.btn_arm)
         bar2.addWidget(self.btn_view_trig)
         bar2.addStretch(1)
-        root.addLayout(bar2)
+        root.addWidget(self._trig_frame)
 
-        # --- Cursor Measurement Readout Bar ---
+        # --- Cursor Measurement Readout Strip ---
         self.lbl_cursor = QLabel("游标未启用")
         self.lbl_cursor.setObjectName("badge")
         self.lbl_cursor.setVisible(False)
         root.addWidget(self.lbl_cursor)
 
-        # --- Plot + Channel Legend Area ---
+        # --- Plot Canvas Stack (Page 0: ODrive 3-Rail Split | Page 1: Single Overlay) + Legend ---
         body = QHBoxLayout()
         body.setSpacing(6)
 
+        self._plot_stack = QStackedWidget()
+
+        # Page 0: ODrive 3-Rail Synchronized Split Scope
+        self._tri_glw = pg.GraphicsLayoutWidget()
+        self._tri_glw.setBackground("#0A0D12")
+        self._tri_glw.ci.layout.setContentsMargins(2, 2, 4, 2)
+        self._tri_glw.ci.layout.setSpacing(5)
+        self._tri_plots: list[pg.PlotItem] = []
+        self._tri_curves: dict[int, pg.PlotDataItem] = {}
+        self._tri_v_cursors: list[tuple[pg.InfiniteLine, pg.InfiniteLine]] = []
+
+        master_plot: pg.PlotItem | None = None
+        for row, (title, unit, ch_indices) in enumerate(TRI_RAIL_DEFS):
+            p = self._tri_glw.addPlot(row=row, col=0)
+            _style_plot_item(p, title=title, left_label=unit, show_bottom=(row == len(TRI_RAIL_DEFS) - 1))
+            p.enableAutoRange(axis="y", enable=True)
+            if master_plot is None:
+                master_plot = p
+            else:
+                p.setXLink(master_plot)
+            for idx in ch_indices:
+                if idx < len(self.channels):
+                    ch = self.channels[idx]
+                    is_ref = ("目标" in ch.name) or ("ref" in ch.name.lower())
+                    pen = pg.mkPen(
+                        color=ch.color,
+                        width=1.5 if is_ref else 2.0,
+                        style=Qt.PenStyle.DashLine if is_ref else Qt.PenStyle.SolidLine,
+                    )
+                    curve = p.plot(pen=pen, name=ch.name, clipToView=True, autoDownsample=True)
+                    curve.setVisible(ch.visible)
+                    self._tri_curves[idx] = curve
+            c_pen1 = pg.mkPen("#F59E0B", width=1.2, style=Qt.PenStyle.DashLine)
+            c_pen2 = pg.mkPen("#EC4899", width=1.2, style=Qt.PenStyle.DashLine)
+            vc1 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen1)
+            vc2 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen2)
+            vc1.setVisible(False)
+            vc2.setVisible(False)
+            vc1.sigPositionChanged.connect(lambda line=vc1: self._on_tri_cursor_moved(0, line))
+            vc2.sigPositionChanged.connect(lambda line=vc2: self._on_tri_cursor_moved(1, line))
+            p.addItem(vc1, ignoreBounds=True)
+            p.addItem(vc2, ignoreBounds=True)
+            self._tri_v_cursors.append((vc1, vc2))
+            self._tri_plots.append(p)
+
+        # Page 1: Single Overlay PlotWidget (preserved as self.plot for compatibility)
         self.plot = pg.PlotWidget()
-        self.plot.showGrid(x=True, y=True, alpha=0.25)
-        self.plot.setLabel("bottom", "Time", units="s")
-        self.plot.setLabel("left", "Value")
+        _style_plot_item(self.plot.getPlotItem(), title="全部通道叠加", left_label="数值", show_bottom=True)
         self.plot.enableAutoRange(axis="y", enable=True)
 
         self.curves: list[pg.PlotDataItem] = []
         self._ch_checks: list[QCheckBox] = []
         self._ch_val_labels: list[QLabel] = []
 
-        # Right mini legend panel
+        # Right 通道 Legend Card
         legend_frame = QFrame()
-        legend_frame.setFixedWidth(180)
-        legend_frame.setStyleSheet(
-            "QFrame { background-color: #161B22; border: 1px solid #30363D; border-radius: 5px; }"
-        )
+        legend_frame.setObjectName("Card")
+        legend_frame.setFixedWidth(188)
         v_leg = QVBoxLayout(legend_frame)
-        v_leg.setContentsMargins(8, 8, 8, 8)
+        v_leg.setContentsMargins(9, 8, 9, 8)
         v_leg.setSpacing(6)
-        lbl_hdr = QLabel("波形通道 (Channels)")
-        lbl_hdr.setStyleSheet("font-weight: 700; color: #8B949E; border: none;")
+        lbl_hdr = QLabel("实时通道")
+        lbl_hdr.setObjectName("SectionTitle")
         v_leg.addWidget(lbl_hdr)
 
         for ch in self.channels:
-            curve = self.plot.plot(
-                pen=pg.mkPen(color=ch.color, width=1.6),
-                name=ch.name,
-                clipToView=True,
-                autoDownsample=True,
+            is_ref = ("目标" in ch.name) or ("ref" in ch.name.lower())
+            pen = pg.mkPen(
+                color=ch.color,
+                width=1.5 if is_ref else 1.8,
+                style=Qt.PenStyle.DashLine if is_ref else Qt.PenStyle.SolidLine,
             )
+            curve = self.plot.plot(pen=pen, name=ch.name, clipToView=True, autoDownsample=True)
             curve.setVisible(ch.visible)
             self.curves.append(curve)
 
-            row = QHBoxLayout()
+            row_frame = QFrame()
+            row_frame.setStyleSheet(
+                "QFrame { background-color: #10151F; border: 1px solid #1E2738; border-radius: 5px; }"
+            )
+            row = QHBoxLayout(row_frame)
+            row.setContentsMargins(6, 4, 6, 4)
+            row.setSpacing(4)
+
             chk = QCheckBox(ch.name)
             chk.setChecked(ch.visible)
-            chk.setStyleSheet(f"color: {ch.color}; font-weight: 600; border: none;")
+            chk.setStyleSheet(
+                f"QCheckBox {{ color: {ch.color}; font-weight: 600; font-size: 11px; }}"
+                "QCheckBox:disabled { color: #4A5568; }"
+            )
             chk.toggled.connect(lambda checked, idx=ch.index: self._toggle_channel(idx, checked))
             unavailable = "未提供" in ch.name
             chk.setEnabled(not unavailable)
+
             val_lbl = QLabel("--")
             val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             val_lbl.setStyleSheet(
-                "font-family: Consolas, monospace; font-size: 11px; color: #C9D1D9; border: none;"
+                'font-family: "JetBrains Mono", Consolas, monospace; font-size: 11px; color: #E2E8F0; border: none;'
             )
-            row.addWidget(chk)
-            row.addWidget(val_lbl, 1)
-            v_leg.addLayout(row)
+            row.addWidget(chk, 1)
+            row.addWidget(val_lbl)
+            v_leg.addWidget(row_frame)
             self._ch_checks.append(chk)
             self._ch_val_labels.append(val_lbl)
 
         v_leg.addStretch(1)
 
-        # Dual crosshair cursors
-        c_pen_v = pg.mkPen("#F59E0B", width=1.2, style=Qt.PenStyle.DashLine)
+        # Single-plot dual crosshair cursors
+        c_pen_v1 = pg.mkPen("#F59E0B", width=1.2, style=Qt.PenStyle.DashLine)
+        c_pen_v2 = pg.mkPen("#EC4899", width=1.2, style=Qt.PenStyle.DashLine)
         c_pen_h = pg.mkPen("#38BDF8", width=1.2, style=Qt.PenStyle.DashLine)
-        self.v_cur1 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen_v)
-        self.v_cur2 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen_v)
+        self.v_cur1 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen_v1)
+        self.v_cur2 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen_v2)
         self.h_cur1 = pg.InfiniteLine(angle=0, movable=True, pen=c_pen_h)
         self.h_cur2 = pg.InfiniteLine(angle=0, movable=True, pen=c_pen_h)
         for line in (self.v_cur1, self.v_cur2, self.h_cur1, self.h_cur2):
@@ -295,14 +451,36 @@ class ScopeWidget(QWidget):
             line.sigPositionChanged.connect(self._update_cursor_readout)
             self.plot.addItem(line, ignoreBounds=True)
 
-        body.addWidget(self.plot, 1)
+        # Also add horizontal measurement cursors on the top rail (Position) in tri-rail mode
+        self._tri_h_cur1 = pg.InfiniteLine(angle=0, movable=True, pen=c_pen_h)
+        self._tri_h_cur2 = pg.InfiniteLine(angle=0, movable=True, pen=c_pen_h)
+        for line in (self._tri_h_cur1, self._tri_h_cur2):
+            line.setVisible(False)
+            line.sigPositionChanged.connect(self._update_cursor_readout)
+            self._tri_plots[0].addItem(line, ignoreBounds=True)
+
+        self._plot_stack.addWidget(self._tri_glw)
+        self._plot_stack.addWidget(self.plot)
+
+        body.addWidget(self._plot_stack, 1)
         body.addWidget(legend_frame)
         root.addLayout(body, 1)
+
+    def _select_track_combo(self, track: str) -> None:
+        idx = self.combo_track.findData(track)
+        if idx >= 0:
+            self.combo_track.setCurrentIndex(idx)
+
+    def _on_track_combo_changed(self) -> None:
+        track = self.combo_track.currentData()
+        if track:
+            self.set_track(str(track))
 
     def refresh_plot(self) -> None:
         if self._paused or self._offline_mode:
             return
         win_s = float(self.combo_window.currentData())
+        # Always access ring_buffer via property (connect_rtt replaces buffer instance)
         ts, data = self.controller.ring_buffer.get_window(win_s)
         if ts.size == 0:
             return
@@ -313,25 +491,40 @@ class ScopeWidget(QWidget):
     def _render_arrays(self, ts: np.ndarray, data: np.ndarray) -> None:
         for i, curve in enumerate(self.curves):
             if i < data.shape[0]:
-                if curve.isVisible():
-                    curve.setData(ts, data[i])
+                if self._tri_mode:
+                    tri_curve = self._tri_curves.get(i)
+                    if tri_curve is not None and tri_curve.isVisible():
+                        tri_curve.setData(ts, data[i], connect="finite")
+                else:
+                    if curve.isVisible():
+                        curve.setData(ts, data[i], connect="finite")
+
                 if ts.size > 0:
-                    self._ch_val_labels[i].setText(f"{float(data[i, -1]):.3f}")
+                    val = float(data[i, -1])
+                    self._ch_val_labels[i].setText(f"{val:.3f}" if math.isfinite(val) else "--")
 
     def _toggle_channel(self, index: int, visible: bool) -> None:
         if 0 <= index < len(self.curves):
             self.curves[index].setVisible(visible)
+            tri_curve = self._tri_curves.get(index)
+            if tri_curve is not None:
+                tri_curve.setVisible(visible)
             if visible and self._last_ts.size > 0 and index < self._last_data.shape[0]:
-                self.curves[index].setData(self._last_ts, self._last_data[index])
+                if self._tri_mode and tri_curve is not None:
+                    tri_curve.setData(self._last_ts, self._last_data[index], connect="finite")
+                else:
+                    self.curves[index].setData(self._last_ts, self._last_data[index], connect="finite")
 
     def _on_pause_toggled(self, checked: bool) -> None:
         self._paused = checked
         if not checked and self._offline_mode:
             self._offline_mode = False
-        self.btn_pause.setText("继续实时" if checked else "暂停")
+        self.btn_pause.setText("继续" if checked else "暂停")
 
     def _on_auto_y_toggled(self, checked: bool) -> None:
         self.plot.enableAutoRange(axis="y", enable=checked)
+        for p in self._tri_plots:
+            p.enableAutoRange(axis="y", enable=checked)
 
     def _clear_scope(self) -> None:
         self._offline_mode = False
@@ -340,33 +533,70 @@ class ScopeWidget(QWidget):
         self._last_data = np.empty((len(self.channels), 0), dtype=np.float32)
         for curve in self.curves:
             curve.setData([], [])
+        for curve in self._tri_curves.values():
+            curve.setData([], [])
         for lbl in self._ch_val_labels:
-            lbl.setText("0.00")
+            lbl.setText("--")
 
     def _on_cursors_toggled(self, enabled: bool) -> None:
         self.lbl_cursor.setVisible(enabled)
         if enabled:
-            (x0, x1), (y0, y1) = self.plot.viewRange()
-            self.v_cur1.setPos(x0 + 0.25 * (x1 - x0))
-            self.v_cur2.setPos(x0 + 0.75 * (x1 - x0))
-            self.h_cur1.setPos(y0 + 0.25 * (y1 - y0))
-            self.h_cur2.setPos(y0 + 0.75 * (y1 - y0))
+            if self._tri_mode:
+                (x0, x1), (y0, y1) = self._tri_plots[0].viewRange()
+                x_a = x0 + 0.25 * (x1 - x0)
+                x_b = x0 + 0.75 * (x1 - x0)
+                self._syncing_cursors = True
+                for vc1, vc2 in self._tri_v_cursors:
+                    vc1.setPos(x_a)
+                    vc2.setPos(x_b)
+                self._tri_h_cur1.setPos(y0 + 0.25 * (y1 - y0))
+                self._tri_h_cur2.setPos(y0 + 0.75 * (y1 - y0))
+                self._syncing_cursors = False
+            else:
+                (x0, x1), (y0, y1) = self.plot.viewRange()
+                self.v_cur1.setPos(x0 + 0.25 * (x1 - x0))
+                self.v_cur2.setPos(x0 + 0.75 * (x1 - x0))
+                self.h_cur1.setPos(y0 + 0.25 * (y1 - y0))
+                self.h_cur2.setPos(y0 + 0.75 * (y1 - y0))
+
         for line in (self.v_cur1, self.v_cur2, self.h_cur1, self.h_cur2):
-            line.setVisible(enabled)
+            line.setVisible(enabled and not self._tri_mode)
+        for vc1, vc2 in self._tri_v_cursors:
+            vc1.setVisible(enabled and self._tri_mode)
+            vc2.setVisible(enabled and self._tri_mode)
+        self._tri_h_cur1.setVisible(enabled and self._tri_mode)
+        self._tri_h_cur2.setVisible(enabled and self._tri_mode)
         if enabled:
             self._update_cursor_readout()
 
+    def _on_tri_cursor_moved(self, which: int, source: pg.InfiniteLine) -> None:
+        if self._syncing_cursors:
+            return
+        self._syncing_cursors = True
+        pos = float(source.value())
+        for pair in self._tri_v_cursors:
+            if pair[which] is not source:
+                pair[which].setPos(pos)
+        self._syncing_cursors = False
+        self._update_cursor_readout()
+
     def _update_cursor_readout(self) -> None:
-        t1 = float(self.v_cur1.value())
-        t2 = float(self.v_cur2.value())
-        y1 = float(self.h_cur1.value())
-        y2 = float(self.h_cur2.value())
+        if self._tri_mode:
+            t1 = float(self._tri_v_cursors[0][0].value())
+            t2 = float(self._tri_v_cursors[0][1].value())
+            y1 = float(self._tri_h_cur1.value())
+            y2 = float(self._tri_h_cur2.value())
+        else:
+            t1 = float(self.v_cur1.value())
+            t2 = float(self.v_cur2.value())
+            y1 = float(self.h_cur1.value())
+            y2 = float(self.h_cur2.value())
         dt = abs(t2 - t1)
         dy = y2 - y1
         freq_txt = f"{1.0 / dt:.2f} Hz" if dt > 1e-9 else "∞ Hz"
         self.lbl_cursor.setText(
-            f"X1={t1:.4f}s  X2={t2:.4f}s  Δt={dt * 1000.0:.2f}ms ({freq_txt})   |   "
-            f"Y1={y1:.4f}  Y2={y2:.4f}  Δy={dy:+.4f}"
+            f"X1={t1:.4f}s   X2={t2:.4f}s   Δt={dt * 1000.0:.2f} ms ({freq_txt})   |   "
+            f"Y1={y1:.4f}   Y2={y2:.4f}   Δy={dy:+.4f}"
         )
 
     def _active_dataset(self) -> tuple[np.ndarray, np.ndarray]:
@@ -380,22 +610,28 @@ class ScopeWidget(QWidget):
         dlg = QDialog(self)
         dlg.setWindowTitle(title)
         lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
 
-        lay.addWidget(QLabel("选择反馈通道 (Signal):"))
+        lay.addWidget(QLabel("选择反馈通道："))
         cmb_sig = QComboBox()
         for ch in self.channels:
             cmb_sig.addItem(f"CH{ch.index} - {ch.name}", ch.index)
-        cmb_sig.setCurrentIndex(4)  # Vel_fb default
+        default_sig = 6 if (len(self.channels) > 6 and "未提供" not in self.channels[6].name) else 4
+        if default_sig < cmb_sig.count():
+            cmb_sig.setCurrentIndex(default_sig)
         lay.addWidget(cmb_sig)
 
         cmb_ref: QComboBox | None = None
         if include_ref:
-            lay.addWidget(QLabel("参考目标通道 (Optional Reference):"))
+            lay.addWidget(QLabel("参考目标通道（可选）："))
             cmb_ref = QComboBox()
             cmb_ref.addItem("自动检测 (无参考通道)", -1)
             for ch in self.channels:
                 cmb_ref.addItem(f"CH{ch.index} - {ch.name}", ch.index)
-            cmb_ref.setCurrentIndex(4)  # Vel_ref (index 3 + 1 offset)
+            default_ref = 6 if default_sig == 6 else 4  # +1 offset for "自动检测"
+            if default_ref < cmb_ref.count():
+                cmb_ref.setCurrentIndex(default_ref)
             lay.addWidget(cmb_ref)
 
         row = QHBoxLayout()
@@ -474,12 +710,16 @@ class ScopeWidget(QWidget):
             QMessageBox.warning(self, "FFT 计算失败", str(exc))
 
     def _export_csv(self) -> None:
-        ts, data = self.controller.ring_buffer.get_all() if not self._offline_mode else self._active_dataset()
+        ts, data = (
+            self.controller.ring_buffer.get_all()
+            if not self._offline_mode
+            else self._active_dataset()
+        )
         if ts.size == 0:
             QMessageBox.warning(self, "导出 CSV", "当前没有可导出的波形数据。")
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "导出波形 CSV", "servoscope_capture.csv", "CSV Files (*.csv)"
+            self, "导出波形 CSV", "servoscope_capture.csv", "波形文件 (*.csv)"
         )
         if not path:
             return
@@ -489,7 +729,7 @@ class ScopeWidget(QWidget):
 
     def _load_csv(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "载入离线 CSV", "", "CSV Files (*.csv)"
+            self, "载入离线 CSV", "", "波形文件 (*.csv)"
         )
         if not path:
             return
@@ -502,7 +742,11 @@ class ScopeWidget(QWidget):
             self._offline_mode = True
             self.btn_pause.setChecked(True)
             self._render_arrays(ts, data)
-            self.plot.autoRange()
+            if self._tri_mode:
+                for p in self._tri_plots:
+                    p.autoRange()
+            else:
+                self.plot.autoRange()
         except Exception as exc:
             QMessageBox.warning(self, "载入 CSV 失败", str(exc))
 
@@ -527,3 +771,72 @@ class ScopeWidget(QWidget):
         name = self.channels[idx].name if 0 <= idx < len(self.channels) else f"CH{idx}"
         dlg = TriggerCaptureDialog(self._latest_trigger, name, parent=self)
         dlg.exec()
+
+    def active_dataset(self) -> tuple[np.ndarray, np.ndarray]:
+        return self._active_dataset()
+
+    def set_track(self, track: str) -> None:
+        indices = {
+            "tri": (0, 1, 2, 3, 4, 5, 6),
+            "position": (5, 6),
+            "velocity": (3, 4),
+            "current": (0, 1, 2),
+            "all": tuple(range(8)),
+        }
+        if track not in indices:
+            raise ValueError("未知分轨")
+
+        self._tri_mode = track == "tri"
+        self._plot_stack.setCurrentIndex(0 if self._tri_mode else 1)
+
+        self.btn_view_tri.blockSignals(True)
+        self.btn_view_single.blockSignals(True)
+        self.btn_view_tri.setChecked(self._tri_mode)
+        self.btn_view_single.setChecked(not self._tri_mode)
+        self.btn_view_tri.blockSignals(False)
+        self.btn_view_single.blockSignals(False)
+
+        combo_idx = self.combo_track.findData(track)
+        if combo_idx >= 0 and self.combo_track.currentIndex() != combo_idx:
+            self.combo_track.blockSignals(True)
+            self.combo_track.setCurrentIndex(combo_idx)
+            self.combo_track.blockSignals(False)
+
+        for i, checkbox in enumerate(self._ch_checks):
+            checkbox.setChecked(i in indices[track] and checkbox.isEnabled())
+
+        if self.chk_cursors.isChecked():
+            self._on_cursors_toggled(True)
+
+        if self._last_ts.size > 0 and self._last_data.size > 0:
+            self._render_arrays(self._last_ts, self._last_data)
+
+    def refresh_capabilities(self) -> None:
+        supported = self.controller.protocol.capabilities.supports_trigger_scope
+        self.btn_arm.setEnabled(supported)
+
+    def sync_channels(self) -> None:
+        with self.controller.state_lock:
+            self.channels = list(self.controller.param_manager.channels)
+        self.combo_trig_ch.clear()
+        for i, channel in enumerate(self.channels):
+            self.combo_trig_ch.addItem(f"CH{channel.index} {channel.name}", channel.index)
+            if i < len(self._ch_checks):
+                checkbox = self._ch_checks[i]
+                checkbox.setText(channel.name)
+                available = "未提供" not in channel.name
+                checkbox.setEnabled(available)
+                want_checked = (
+                    available if self._tri_mode and i < 7 else (channel.visible and available)
+                )
+                checkbox.setChecked(want_checked)
+                self.curves[i].setData([], [])
+                if i in self._tri_curves:
+                    self._tri_curves[i].setData([], [])
+                self._ch_val_labels[i].setText("--")
+        self._offline_mode = False
+        self._paused = False
+        self.btn_pause.setChecked(False)
+        self._last_ts = np.empty(0, dtype=np.float64)
+        self._last_data = np.empty((len(self.channels), 0), dtype=np.float32)
+        self.refresh_capabilities()

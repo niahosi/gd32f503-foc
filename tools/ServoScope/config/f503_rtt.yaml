@@ -1,0 +1,322 @@
+{
+  "telemetry_channels": [
+    {
+      "index": 0,
+      "name": "Iq目标",
+      "unit": "A",
+      "color": "#FF6B6B",
+      "visible": true
+    },
+    {
+      "index": 1,
+      "name": "Iq反馈",
+      "unit": "A",
+      "color": "#4ECDC4",
+      "visible": true
+    },
+    {
+      "index": 2,
+      "name": "Id反馈",
+      "unit": "A",
+      "color": "#95A5A6",
+      "visible": true
+    },
+    {
+      "index": 3,
+      "name": "速度目标",
+      "unit": "rad/s",
+      "color": "#FFD166",
+      "visible": true
+    },
+    {
+      "index": 4,
+      "name": "速度反馈",
+      "unit": "rad/s",
+      "color": "#06D6A0",
+      "visible": true
+    },
+    {
+      "index": 5,
+      "name": "位置目标",
+      "unit": "rad",
+      "color": "#A78BFA",
+      "visible": true
+    },
+    {
+      "index": 6,
+      "name": "位置反馈",
+      "unit": "rad",
+      "color": "#38BDF8",
+      "visible": true
+    },
+    {
+      "index": 7,
+      "name": "母线电压",
+      "unit": "V",
+      "color": "#FB923C",
+      "visible": false
+    },
+    {
+      "index": 8,
+      "name": "A相实测",
+      "unit": "A",
+      "color": "#F87171",
+      "visible": false
+    },
+    {
+      "index": 9,
+      "name": "B相实测",
+      "unit": "A",
+      "color": "#34D399",
+      "visible": false
+    },
+    {
+      "index": 10,
+      "name": "C相实测（仅观测）",
+      "unit": "A",
+      "color": "#FBBF24",
+      "visible": false
+    },
+    {
+      "index": 11,
+      "name": "C相重构",
+      "unit": "A",
+      "color": "#60A5FA",
+      "visible": false
+    },
+    {
+      "index": 12,
+      "name": "d轴输出电压",
+      "unit": "V",
+      "color": "#F87171",
+      "visible": false
+    },
+    {
+      "index": 13,
+      "name": "q轴输出电压",
+      "unit": "V",
+      "color": "#34D399",
+      "visible": false
+    },
+    {
+      "index": 14,
+      "name": "调制限幅标志",
+      "unit": "",
+      "color": "#FBBF24",
+      "visible": false
+    },
+    {
+      "index": 15,
+      "name": "原始轴故障位",
+      "unit": "",
+      "color": "#60A5FA",
+      "visible": false
+    }
+  ],
+  "parameters": [
+    {
+      "id": 1,
+      "group": "硬件",
+      "name": "pole_pairs",
+      "label": "电机极对数",
+      "type": "float32",
+      "default": 3,
+      "min": 3,
+      "max": 3,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 22,
+      "group": "硬件",
+      "name": "device_id",
+      "label": "Flash通信地址",
+      "type": "float32",
+      "default": 99,
+      "min": 1,
+      "max": 254,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 32,
+      "group": "运行限制",
+      "name": "curr_lim_a",
+      "label": "电流上限",
+      "type": "float32",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "unit": "A",
+      "writable": true
+    },
+    {
+      "id": 34,
+      "group": "运行限制",
+      "name": "vel_lim_rad_s",
+      "label": "速度上限",
+      "type": "float32",
+      "default": 1800,
+      "min": 0,
+      "max": 1800,
+      "unit": "rad/s",
+      "writable": true
+    },
+    {
+      "id": 64,
+      "group": "控制增益",
+      "name": "pos_gain",
+      "label": "位置比例",
+      "type": "float32",
+      "default": 15,
+      "min": 0,
+      "max": 327.67,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 65,
+      "group": "控制增益",
+      "name": "vel_gain",
+      "label": "速度比例",
+      "type": "float32",
+      "default": 0.0025,
+      "min": 0,
+      "max": 0.032767,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 66,
+      "group": "控制增益",
+      "name": "vel_i_gain",
+      "label": "速度积分",
+      "type": "float32",
+      "default": 0.05,
+      "min": 0,
+      "max": 3.2767,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 80,
+      "group": "控制增益",
+      "name": "current_kp",
+      "label": "电流比例",
+      "type": "float32",
+      "default": 0.005,
+      "min": 0,
+      "max": 0.1,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 81,
+      "group": "控制增益",
+      "name": "current_ki",
+      "label": "电流积分",
+      "type": "float32",
+      "default": 600,
+      "min": 0,
+      "max": 600,
+      "unit": "",
+      "writable": true
+    },
+    {
+      "id": 82,
+      "group": "运动规划",
+      "name": "vel_ramp_rate",
+      "label": "速度给定斜坡（0为直接给定）",
+      "type": "float32",
+      "default": 0,
+      "min": 0,
+      "max": 1000000,
+      "unit": "rad/s²",
+      "writable": true
+    },
+    {
+      "id": 83,
+      "group": "运动规划",
+      "name": "cruise_speed",
+      "label": "位置巡航速度",
+      "type": "float32",
+      "default": 1800,
+      "min": 0.01,
+      "max": 1800,
+      "unit": "rad/s",
+      "writable": true
+    },
+    {
+      "id": 84,
+      "group": "运动规划",
+      "name": "acceleration",
+      "label": "位置加速度",
+      "type": "float32",
+      "default": 20000,
+      "min": 0.01,
+      "max": 1000000,
+      "unit": "rad/s²",
+      "writable": true
+    },
+    {
+      "id": 85,
+      "group": "运动规划",
+      "name": "deceleration",
+      "label": "位置减速度",
+      "type": "float32",
+      "default": 20000,
+      "min": 0.01,
+      "max": 1000000,
+      "unit": "rad/s²",
+      "writable": true
+    },
+    {
+      "id": 96,
+      "group": "RTT采样",
+      "name": "sample_hz",
+      "label": "推流频率（需整除30000）",
+      "type": "float32",
+      "default": 1000,
+      "min": 100,
+      "max": 5000,
+      "unit": "Hz",
+      "writable": true
+    },
+    {
+      "id": 97,
+      "group": "RTT采样",
+      "name": "dropped",
+      "label": "丢帧累计",
+      "type": "float32",
+      "default": 0,
+      "min": 0,
+      "max": 4294967295,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 98,
+      "group": "RTT采样",
+      "name": "lease_timeouts",
+      "label": "调试心跳超时累计",
+      "type": "float32",
+      "default": 0,
+      "min": 0,
+      "max": 4294967295,
+      "unit": "",
+      "writable": false
+    },
+    {
+      "id": 99,
+      "group": "RTT采样",
+      "name": "adc_offset_ticks",
+      "label": "ADC触发点偏移",
+      "type": "float32",
+      "default": 296,
+      "min": 0,
+      "max": 4200,
+      "unit": "tick",
+      "writable": true
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-#include "adc_config.hpp"
+#include "motor_config.hpp"
 
 #include <cmath>
 #include <cstdio>

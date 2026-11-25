@@ -1,6 +1,5 @@
-#include "adc_config.hpp"
 #include "axis.hpp"
-#include "control_config.hpp"
+#include "motor_config.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

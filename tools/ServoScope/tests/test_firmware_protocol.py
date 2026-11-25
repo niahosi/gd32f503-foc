@@ -10,16 +10,27 @@ from servoscope.protocol.g491 import G491Protocol
 
 def test_current_firmware_packets(tmp_path):
     root = Path(__file__).resolve().parents[3]
-    if not shutil.which("g++") or not (root / "src/axis.cpp").exists():
+    fw = root / "firmware"
+    if not shutil.which("g++") or not (fw / "app/motor/axis.cpp").exists():
         pytest.skip("当前环境不具备固件主机编译条件")
-    sources = ["axis", "controller", "trapezoid_trajectory", "encoder", "current_sense",
-               "foc", "rotor_calibration", "legacy_protocol", "device_config"]
+    includes = [fw / "common", fw / "app/main", fw / "app/config", fw / "app/motor", fw / "app/comm", fw / "app/debug"]
+    sources = [
+        fw / "app/motor/axis.cpp",
+        fw / "app/motor/controller.cpp",
+        fw / "app/motor/trapezoid_trajectory.cpp",
+        fw / "app/motor/encoder.cpp",
+        fw / "app/motor/current_sense.cpp",
+        fw / "app/motor/foc.cpp",
+        fw / "app/motor/rotor_calibration.cpp",
+        fw / "app/comm/legacy_protocol.cpp",
+        fw / "app/main/device_config.cpp",
+    ]
     binary = tmp_path / "协议桥接"
-    subprocess.run(["g++", "-std=c++17", "-O1", "-I" + str(root / "include"),
+    subprocess.run(["g++", "-std=c++17", "-O1", *[f"-I{inc}" for inc in includes],
                     str(Path(__file__).with_name("协议固件桥接.cpp")),
-                    *[str(root / f"src/{name}.cpp") for name in sources],
+                    *[str(src) for src in sources],
                     str(root / "tests/支持/Flash模拟.cpp"),
-                    str(root / "platform/gd32f503/identity.c"), "-o", str(binary)], check=True)
+                    str(fw / "bsp/gd32f503/identity.c"), "-o", str(binary)], check=True)
     p = G491Protocol()
     requests = [p.encode_control_target(ControlMode.POSITION, -5), p.encode_status(),
                 p.encode_param_write(0x41, .004), p.encode_param_read(0x41),

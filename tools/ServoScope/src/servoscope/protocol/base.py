@@ -65,6 +65,7 @@ class TelemetryFrame:
     vbus: float
     temperature_c: float
     channels: tuple[float, ...]
+    device_id: int = 0
 
 
 @dataclass(slots=True)
@@ -73,12 +74,14 @@ class ParamResponse:
     value: float
     is_write_ack: bool = False
     ok: bool = True
+    device_id: int = 0
 
 
 @dataclass(slots=True)
 class AckFrame:
     cmd_id: int
     status: int  # 0 = OK
+    device_id: int = 0
 
 
 @dataclass(slots=True)
@@ -101,6 +104,24 @@ class ProtocolStats:
     tx_bytes: int = 0
 
 
+@dataclass(frozen=True)
+class ProtocolCapabilities:
+    """固件实际提供的能力；新增协议应显式声明支持项。"""
+
+    supported_modes: frozenset[ControlMode] = frozenset()
+    supports_trigger_scope: bool = False
+    supports_calibrate: bool = False
+    supports_clear_fault: bool = False
+    supports_save_flash: bool = False
+    supports_zero_position: bool = False
+    supports_vbus_temp: bool = False
+    supports_signed_iq: bool = False
+    supports_float_position: bool = False
+    supports_param_id: bool = False
+    supports_cogging_calib: bool = False
+    supports_trajectory: bool = False
+
+
 class BaseProtocol(ABC):
     """Abstract protocol interface.
 
@@ -112,6 +133,7 @@ class BaseProtocol(ABC):
     """
 
     name: str = "base"
+    capabilities = ProtocolCapabilities()
 
     def __init__(self) -> None:
         self.stats = ProtocolStats()
@@ -149,3 +171,15 @@ class BaseProtocol(ABC):
         sample_count: int = 512,
     ) -> bytes:
         """Encode high-speed single-shot trigger scope arm command."""
+
+    def encode_zero_position(self, device_id: int | None = None) -> bytes:
+        raise NotImplementedError("当前协议未提供机械记零")
+
+    def encode_param_id_start(self) -> bytes:
+        raise NotImplementedError("当前协议未提供参数辨识命令")
+
+    def encode_cogging_calib(self) -> bytes:
+        raise NotImplementedError("当前协议未提供齿槽校准命令")
+
+    def encode_trajectory_move(self, target_pos: float, max_vel: float, max_accel: float) -> bytes:
+        raise NotImplementedError("当前协议未提供轨迹命令")

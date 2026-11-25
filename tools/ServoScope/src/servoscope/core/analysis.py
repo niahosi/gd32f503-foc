@@ -38,10 +38,10 @@ def analyze_step_response(
     Automatically detects the step edge (using `reference` if provided, otherwise signal derivative),
     then computes 10%->90% rise time, overshoot %, and ±2% settling time.
     """
-    t = np.asarray(timestamps_s, dtype=np.float64)
-    y = np.asarray(signal, dtype=np.float64)
-    if t.size < 10 or y.size != t.size:
-        raise ValueError("Need at least 10 matching timestamp and signal samples")
+    arrays = [timestamps_s, signal] + ([reference] if reference is not None else [])
+    cleaned = _finite_series(*arrays, minimum=10)
+    t, y = cleaned[:2]
+    reference = cleaned[2] if reference is not None else None
 
     # Estimate baseline from first 10% and steady state from last 15%
     n = y.size
@@ -51,7 +51,7 @@ def analyze_step_response(
     if reference is not None and reference.size == n:
         ref = np.asarray(reference, dtype=np.float64)
         diff_ref = np.abs(np.diff(ref))
-        step_idx = int(np.argmax(diff_ref)) if diff_ref.max() > 1e-6 else 0
+        step_idx = int(np.argmax(diff_ref)) + 1 if diff_ref.max() > 1e-6 else 0
         y0 = float(np.median(y[: max(1, step_idx)])) if step_idx >= 2 else float(np.median(y[:n_init]))
         y_ss = float(np.median(y[-n_final:]))
         ref_ss = float(np.median(ref[-n_final:]))
@@ -69,7 +69,7 @@ def analyze_step_response(
             step_idx = int(max(0, crossed[0] - 1)) if crossed.size > 0 else 0
         ss_err = None
 
-    amp = y_ss - y0
+    amp = (ref_ss - y0) if reference is not None else y_ss - y0
     if abs(amp) < 1e-9:
         raise ValueError("No significant step change detected in selected window")
 
@@ -117,10 +117,11 @@ def analyze_step_response(
 
 def compute_fft(timestamps_s: np.ndarray, signal: np.ndarray) -> FFTResult:
     """Compute single-sided Hann-windowed FFT amplitude spectrum."""
-    t = np.asarray(timestamps_s, dtype=np.float64)
-    y = np.asarray(signal, dtype=np.float64)
-    if t.size < 16 or y.size != t.size:
-        raise ValueError("Need at least 16 samples to compute FFT")
+    t, y = _finite_series(timestamps_s, signal, minimum=16)
+    # 原生回复采样不等间隔；先在有效时间范围内重采样，避免把丢样误认成高频。
+    uniform = np.linspace(t[0], t[-1], t.size)
+    y = np.interp(uniform, t, y)
+    t = uniform
 
     dt_arr = np.diff(t)
     dt = float(np.median(dt_arr[dt_arr > 0])) if np.any(dt_arr > 0) else 1e-3
@@ -151,3 +152,191 @@ def compute_fft(timestamps_s: np.ndarray, signal: np.ndarray) -> FFTResult:
         peak_freq_hz=peak_f,
         peak_magnitude=peak_m,
     )
+
+
+def _finite_series(*arrays, minimum: int = 3) -> tuple[np.ndarray, ...]:
+    """联合过滤有限样本，按第一列排序并去重；不制造缺失物理量。"""
+    values = tuple(np.asarray(a, dtype=float) for a in arrays)
+    if any(v.ndim != 1 or v.size != values[0].size for v in values):
+        raise ValueError("输入必须是等长一维数组")
+    mask = np.logical_and.reduce([np.isfinite(v) for v in values])
+    values = tuple(v[mask] for v in values)
+    if not values or values[0].size < minimum:
+        raise ValueError(f"有效有限样本不足，至少需要 {minimum} 点；该通道可能未提供")
+    order = np.argsort(values[0], kind="stable")
+    values = tuple(v[order] for v in values)
+    keep = np.r_[True, np.diff(values[0]) > 0]
+    values = tuple(v[keep] for v in values)
+    if values[0].size < minimum:
+        raise ValueError("有效独立采样点不足")
+    return values
+
+
+@dataclass
+class TrackingMetrics:
+    max_error: float
+    rms_error: float
+    mean_error: float
+    peak_current_a: float | None
+    rms_current_a: float | None
+
+
+def analyze_tracking_error(t, ref, fb, iq=None) -> TrackingMetrics:
+    _, r, y = _finite_series(t, ref, fb)
+    error = r - y
+    peak = rms = None
+    if iq is not None:
+        raw_t, raw_i = np.asarray(t, dtype=float), np.asarray(iq, dtype=float)
+        if raw_t.shape != raw_i.shape:
+            raise ValueError("电流与时间戳必须等长")
+        current = raw_i[np.isfinite(raw_t) & np.isfinite(raw_i)]
+        if current.size:
+            peak, rms = float(np.max(np.abs(current))), float(np.sqrt(np.mean(current ** 2)))
+    return TrackingMetrics(float(np.max(np.abs(error))), float(np.sqrt(np.mean(error ** 2))),
+                           float(np.mean(error)), peak, rms)
+
+
+@dataclass
+class BodePoint:
+    frequency_hz: float
+    gain: float
+    gain_db: float
+    phase_deg: float
+    reference_amplitude: float
+    feedback_amplitude: float
+
+
+def extract_sine_phasor(t, ref, fb, freq_hz) -> BodePoint:
+    t, ref, fb = _finite_series(t, ref, fb, minimum=16)
+    if not np.isfinite(freq_hz) or freq_hz <= 0 or (t[-1] - t[0]) * freq_hz < 1:
+        raise ValueError("锁相分析至少需要一个完整正频率周期")
+    if np.max(np.diff(t)) * freq_hz >= .5:
+        raise ValueError("采样间隔不足以分析该频率")
+    phase = 2 * np.pi * freq_hz * (t - t[0])
+    basis = np.column_stack((np.sin(phase), np.cos(phase), np.ones(t.size), t - np.mean(t)))
+    r = np.linalg.lstsq(basis, ref, rcond=None)[0]
+    y = np.linalg.lstsq(basis, fb, rcond=None)[0]
+    rp, yp = complex(r[0], r[1]), complex(y[0], y[1])
+    if abs(rp) < 1e-9:
+        raise ValueError("参考正弦幅值为零，无法计算传递函数")
+    h = yp / rp
+    return BodePoint(float(freq_hz), abs(h), float(20 * np.log10(max(abs(h), 1e-15))),
+                     float(np.angle(h, deg=True)), abs(rp), abs(yp))
+
+
+@dataclass
+class BodeSummary:
+    points: list[BodePoint]
+    bandwidth_hz: float | None
+    resonance_frequency_hz: float
+    resonance_gain_db: float
+
+
+def summarize_bode(points: list[BodePoint]) -> BodeSummary:
+    if not points:
+        raise ValueError("没有有效幅相点")
+    points = sorted(points, key=lambda p: p.frequency_hz)
+    if any(not np.isfinite(p.gain_db) or p.frequency_hz <= 0 for p in points):
+        raise ValueError("幅相点必须有限且频率为正")
+    bandwidth = None
+    threshold = points[0].gain_db - 3.01029995664
+    for a, b in zip(points, points[1:]):
+        if a.gain_db > threshold >= b.gain_db:
+            fraction = (threshold - a.gain_db) / (b.gain_db - a.gain_db)
+            bandwidth = float(np.exp(np.log(a.frequency_hz) + fraction * np.log(b.frequency_hz / a.frequency_hz)))
+            break
+    peak = max(points, key=lambda p: p.gain_db)
+    return BodeSummary(points, bandwidth, peak.frequency_hz, peak.gain_db)
+
+
+@dataclass
+class FrictionFit:
+    viscous_current: float
+    coulomb_current: float
+    offset_current: float
+    r_squared: float
+
+
+def _least_squares(design, values):
+    coefficients, _, rank, _ = np.linalg.lstsq(design, values, rcond=None)
+    if rank < design.shape[1]:
+        raise ValueError("激励不足，无法区分模型系数")
+    residual = float(np.sum((values - design @ coefficients) ** 2))
+    total = float(np.sum((values - np.mean(values)) ** 2))
+    return coefficients, (1 - residual / total if total > 1e-15 else float("nan"))
+
+
+def fit_friction_model(velocities, currents) -> FrictionFit:
+    v, i = np.asarray(velocities, dtype=float), np.asarray(currents, dtype=float)
+    if v.ndim != 1 or v.shape != i.shape:
+        raise ValueError("速度和电流必须等长")
+    mask = np.isfinite(v) & np.isfinite(i) & (np.abs(v) > 1e-6)
+    v, i = v[mask], i[mask]
+    if v.size < 6 or not (np.any(v < 0) and np.any(v > 0)):
+        raise ValueError("摩擦拟合需要正反转的有符号电流与多档速度")
+    c, r2 = _least_squares(np.column_stack((v, np.sign(v), np.ones(v.size))), i)
+    return FrictionFit(float(c[0]), float(c[1]), float(c[2]), r2)
+
+
+@dataclass
+class InertiaFit:
+    j_eq: float
+    b_eq: float
+    coulomb_current: float
+    offset_current: float
+    r_squared: float
+    units: str
+
+
+def identify_inertia_and_friction(t, vel, iq, torque_constant: float | None = None) -> InertiaFit:
+    t, v, i = _finite_series(t, vel, iq, minimum=20)
+    acceleration = np.gradient(v, t, edge_order=2)
+    # 去除数值微分端点及近零速静摩擦区。
+    mask = np.abs(v) > 1e-4
+    mask[:2] = mask[-2:] = False
+    c, r2 = _least_squares(np.column_stack((acceleration[mask], v[mask], np.sign(v[mask]),
+                                          np.ones(np.count_nonzero(mask)))), i[mask])
+    scale = 1. if torque_constant is None else torque_constant
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError("转矩常数必须为正数")
+    return InertiaFit(float(c[0] * scale), float(c[1] * scale), float(c[2]), float(c[3]), r2,
+                      "J/Kt: A·s²/rad，B/Kt: A·s/rad" if torque_constant is None else "J: kg·m²，B: N·m·s/rad")
+
+
+@dataclass
+class CoggingMap:
+    angles_rad: np.ndarray
+    currents: np.ndarray
+    peak_to_peak: float
+    rms: float
+    orders: np.ndarray
+    magnitude: np.ndarray
+    dominant_order: int
+    bin_counts: np.ndarray
+
+
+def analyze_cogging_map(angles_rad, currents, bins=128) -> CoggingMap:
+    if type(bins) is not int or bins < 8:
+        raise ValueError("转角分箱数至少为 8")
+    a, i = np.asarray(angles_rad, dtype=float), np.asarray(currents, dtype=float)
+    if a.ndim != 1 or a.shape != i.shape:
+        raise ValueError("转角与电流必须等长")
+    mask = np.isfinite(a) & np.isfinite(i)
+    a, i = a[mask], i[mask]
+    if a.size < bins or np.ptp(a) < 2 * np.pi * .95:
+        raise ValueError("齿槽分析需要覆盖完整机械周的转角与有符号电流")
+    indices = np.floor(np.mod(a, 2 * np.pi) / (2 * np.pi) * bins).astype(int) % bins
+    counts = np.bincount(indices, minlength=bins)
+    if np.count_nonzero(counts) < bins * .75:
+        raise ValueError("机械转角分辨率或覆盖率不足，不能可靠识别空间阶次")
+    sums = np.bincount(indices, weights=i, minlength=bins)
+    centers = (np.arange(bins) + .5) * 2 * np.pi / bins
+    valid = counts > 0
+    wave = np.interp(centers, centers[valid], sums[valid] / counts[valid], period=2 * np.pi)
+    ripple = wave - np.mean(wave)
+    spectrum = np.abs(np.fft.rfft(ripple)) * 2 / bins
+    spectrum[-1] /= 2
+    orders = np.arange(spectrum.size)
+    dominant = int(np.argmax(spectrum[1:]) + 1)
+    return CoggingMap(centers, wave, float(np.ptp(wave)), float(np.sqrt(np.mean(ripple ** 2))),
+                       orders, spectrum, dominant, counts)

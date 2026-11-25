@@ -33,7 +33,7 @@ void run(float target, float initial_velocity, float acceleration, float deceler
               "跨段与终点位置不能跳变");
         previous_velocity = ref.vel_ref_rad_s;
         previous_position = ref.pos_ref_rad;
-        if (trajectory.state().settled)
+        if (trajectory.state.settled)
         {
             check(ref.pos_ref_rad == target && ref.vel_ref_rad_s == 0, "应精确停在目标");
             return;
@@ -51,11 +51,11 @@ int main()
     trajectory.reset(0);
     TrapezoidTrajectory::Reference ref{};
     check(trajectory.update(10, 20, ref) &&
-              std::abs(trajectory.state().duration_s - 1.5f) < .00001f,
+              std::abs(trajectory.state.duration_s - 1.5f) < .00001f,
           "长距离应按加速、匀速、减速计算时间");
     trajectory.reset(0);
     check(trajectory.update(1, 20, ref) &&
-              std::abs(trajectory.state().duration_s - 2 * std::sqrt(1.f / 20)) < .00001f,
+              std::abs(trajectory.state.duration_s - 2 * std::sqrt(1.f / 20)) < .00001f,
           "短距离应退化为三角轨迹");
     for (unsigned i = 0; i < 100; ++i)
         trajectory.update(10, 20, ref);

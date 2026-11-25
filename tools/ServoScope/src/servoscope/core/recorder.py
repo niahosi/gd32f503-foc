@@ -53,3 +53,17 @@ def load_telemetry_csv(path: Path | str) -> tuple[np.ndarray, np.ndarray, list[s
     ts = arr[:, 0]
     data = arr[:, 1:].T.astype(np.float32)
     return ts, data, ch_names
+
+
+def export_multi_axis_csv(path, axis_buffers, channel_names) -> int:
+    """时间戳取并集；仅精确匹配处填值，其他轴保留 NaN，避免伪造同步采样。"""
+    datasets = {i: b.get_all() for i, b in axis_buffers.items()}
+    times = np.unique(np.concatenate([t for t, _ in datasets.values()])) if datasets else np.empty(0)
+    names, rows = [], []
+    for device, (t, data) in datasets.items():
+        rows.append(np.full((data.shape[0], times.size), np.nan))
+        if t.size:
+            rows[-1][:, np.searchsorted(times, t)] = data
+        names.extend(f"ID{device}_{channel_names[c] if c < len(channel_names) else f'ch{c}'}" for c in range(data.shape[0]))
+    combined = np.concatenate(rows, axis=0) if rows else np.empty((0, times.size))
+    return export_telemetry_csv(path, times, combined, names)
