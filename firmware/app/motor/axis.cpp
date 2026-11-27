@@ -83,7 +83,9 @@ void Axis::publish(PowerCommand cmd, float iq, bool enabled, uint32_t epoch)
         published_iq_ = iq;
         reference_enabled_ = enabled;
         if (cmd != PowerCommand::None && pending_command_ == PowerCommand::None)
+        {
             pending_command_ = cmd;
+        }
         __DMB();
     }
     __set_PRIMASK(mask);
@@ -177,7 +179,9 @@ void Axis::controlTick()
     if (encoder.calibration.status.state != RotorCalibration::State::Ready)
     {
         if (power_state == PowerState::Ready)
+        {
             publish(PowerCommand::CalibrateEncoder, 0, false, epoch);
+        }
         return;
     }
     if (mode == State::Calibrating)
@@ -206,7 +210,9 @@ void Axis::controlTick()
         }
     }
     else
+    {
         runtime.oc_ticks = 0;
+    }
     Controller::Input input{Controller::Mode::Current, 0,
                             command.vel_tgt_rad_s,     0,
                             command.iq_tgt_a,          command.iq_ff_a,
@@ -215,7 +221,9 @@ void Axis::controlTick()
     {
         input.mode = Controller::Mode::Velocity;
         if (power_state == PowerState::Ready)
+        {
             velocity_ramp_ref_ = estimate.vel_est_rad_s;
+        }
         const float target =
             std::clamp(float(command.vel_tgt_rad_s), -input.vel_lim_rad_s, input.vel_lim_rad_s);
         if (config.vel_ramp_rate_rad_s2 > 0)
@@ -224,14 +232,18 @@ void Axis::controlTick()
             velocity_ramp_ref_ += std::clamp(target - velocity_ramp_ref_, -step, step);
         }
         else
+        {
             velocity_ramp_ref_ = target;
+        }
         input.vel_tgt_rad_s = velocity_ramp_ref_;
     }
     if (mode == State::Position)
     {
         input.mode = Controller::Mode::Position;
         if (!trap_traj.state.initialized)
+        {
             trap_traj.reset(estimate.pos_est_rad, estimate.vel_est_rad_s);
+        }
         const float target = command.pos_tgt_rad;
         if (target != trap_traj.state.pos_tgt_rad)
         {
@@ -253,7 +265,8 @@ void Axis::controlTick()
         input.pos_ref_rad = ref.pos_ref_rad;
         input.vel_ff_rad_s = ref.vel_ref_rad_s;
         /* 使用当前电机资料的实际减速比 4356/169，替换旧轴的 220:1。 */
-        constexpr float output_deg_to_motor_rad = (4356.0f / 169.0f) * 0.01745329251994f;
+        /* 输出轴转 1° 时，电机轴转过 (4356/169) × (π/180) 弧度，保留原式单精度舍入。 */
+        constexpr float output_deg_to_motor_rad = 0.4498612f;
         const float enter = config.hold_enter_deg * output_deg_to_motor_rad;
         const float exit = config.hold_exit_deg * output_deg_to_motor_rad;
         const float error = std::abs(target - estimate.pos_est_rad);
@@ -263,7 +276,9 @@ void Axis::controlTick()
         if (!trap_traj.state.settled || error >= exit)
         {
             if (pos_hold.phase == PositionHold::Phase::Holding)
+            {
                 controller.vel_integ_a = pos_hold.run_integ_a;
+            }
             pos_hold = {};
             input.hold = Controller::Hold::Off;
         }
@@ -280,7 +295,9 @@ void Axis::controlTick()
                 }
             }
             else
+            {
                 pos_hold = {};
+            }
         }
     }
     if (!controller.update(input, estimate.pos_est_rad, estimate.vel_est_rad_s))
@@ -324,13 +341,18 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
         }
     }
     if (runtime.power_state == PowerState::Fault)
+    {
         return {};
+    }
     const auto request = pending_command_;
     pending_command_ = PowerCommand::None;
-    if (command.mode == State::Off || request == PowerCommand::Stop)
+    const auto mode = command.mode;
+    if (mode == State::Off || request == PowerCommand::Stop)
     {
         if (runtime.power_state != PowerState::Off)
+        {
             return stop();
+        }
         runtime.state = State::Off;
         runtime.drive = DriveMode::Off;
         return {};
@@ -438,7 +460,9 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
             return {};
         }
         if (current_sense.state == CurrentSense::State::Ready && sample.current_valid)
+        {
             runtime.power_state = PowerState::Ready;
+        }
     }
     else if (runtime.power_state == PowerState::Running ||
              runtime.power_state == PowerState::EncoderCalibration)
@@ -448,6 +472,7 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
             trip(HardwareStop);
             return {};
         }
+        /* 高调制度下 ADC 可能碰轨；Sample 和 Overcurrent 跳闸均属于保护生效。 */
         if (!sample.current_valid)
         {
             trip(Sample);
@@ -486,7 +511,9 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
                 return {};
             }
             if (encoder.calibration.status.state == RotorCalibration::State::Ready)
+            {
                 return stop();
+            }
             foc.setPhase(encoder.calibration.status.phase);
             id = encoder.calibration.status.current_a;
             iq = 0.0f;
@@ -494,7 +521,9 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
         else
         {
             if (!reference_enabled_)
+            {
                 return stop();
+            }
             foc.setPhase(encoder.calibration.phase(input.encoder_count));
         }
         if (!foc.current(sample.current_a, id, iq, sample.vbus_v, output.duty))
@@ -509,7 +538,7 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
             output.feed_guard = true;
         }
     }
-    runtime.state = runtime.power_state == PowerState::Running ? command.mode : State::Calibrating;
+    runtime.state = runtime.power_state == PowerState::Running ? mode : State::Calibrating;
     runtime.drive =
         runtime.power_state == PowerState::Running
             ? DriveMode::Encoder

@@ -45,12 +45,8 @@ void OnProjectLoad (void) {
   Watch.Add ("uart_debug");
   Watch.Add ("serial_debug");
   Watch.Add ("app_uptime_ms");
-  Watch.Add ("app_core_clock_hz");
-  Watch.Add ("app_sampling_ready");
-  Watch.Add ("app_hardware_stop_ready");
-  Watch.Add ("app_adc_ticks");
   Watch.Add ("app_adc_max_cycles");
-  Watch.Add ("app_guard_feeds");
+  // Watch.Add ("app_scope"); // app.cpp 中开启 #if 1 录波时取消注释
 
 }
 

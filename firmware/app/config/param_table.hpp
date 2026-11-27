@@ -32,9 +32,13 @@ struct Entry
     void write(float value) const
     {
         if (plain != nullptr)
+        {
             *plain = value;
+        }
         else
+        {
             *shared = value;
+        }
     }
 };
 
@@ -59,7 +63,9 @@ inline Entry find(Axis& axis, uint16_t id)
     for (const auto& entry : table)
     {
         if (entry.id == id)
+        {
             return entry;
+        }
     }
     return {};
 }
@@ -69,11 +75,15 @@ inline bool access(Axis& axis, uint16_t id, float& value, bool write)
 {
     const Entry entry = find(axis, id);
     if (!entry.valid())
+    {
         return false;
+    }
     if (write)
     {
         if (value < entry.min_val || value > entry.max_val)
+        {
             return false;
+        }
         entry.write(value);
     }
     value = entry.read();

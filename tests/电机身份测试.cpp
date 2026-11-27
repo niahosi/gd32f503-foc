@@ -26,6 +26,7 @@ int main()
     check(dev_cfg_initialize(), "已有有效身份不应重复擦写");
     flash_fail_after = -1;
     for (unsigned hand = 0; hand < 2; ++hand)
+    {
         for (unsigned slot = 1; slot <= 5; ++slot)
         {
             check(dev_cfg_write_identity(hand, slot), "十种身份都应保存成功");
@@ -36,6 +37,7 @@ int main()
             check(dev_cfg_initialize() && device_id_read() == expected,
                   "重新启动不能用构建默认值覆盖已有身份");
         }
+    }
     check(!dev_cfg_write_identity(2, 1) && !dev_cfg_write_identity(0, 0) &&
               !dev_cfg_write_identity(0, 6),
           "非法输入不能写身份页");

@@ -26,7 +26,9 @@ static uint16_t crc(const uint8_t* p, unsigned size)
     {
         value ^= p[i];
         for (unsigned j = 0; j < 8; ++j)
+        {
             value = (value >> 1) ^ ((value & 1) ? 0xA001 : 0);
+        }
     }
     return value;
 }
@@ -43,7 +45,9 @@ static void feed(DebugLink& link, uint8_t command, const std::vector<uint8_t>& p
                  uint32_t time = 0)
 {
     for (auto byte : frame(command, payload))
+    {
         link.receive(byte, time);
+    }
 }
 static std::vector<uint8_t> target(uint8_t mode, float value)
 {
@@ -70,7 +74,9 @@ int main()
           "速度目标应真实接入轴");
     check(link.owned, "调试运行应获得控制权");
     for (unsigned i = 0; i < 15000; ++i)
+    {
         link.sample();
+    }
     check(axis.command.mode == Axis::State::Velocity, "500ms内租约仍有效");
     link.sample();
     check(axis.command.mode == Axis::State::Off && link.lease_timeouts == 1,
@@ -105,7 +111,9 @@ int main()
     auto bad = frame(1, target(3, 77));
     bad.back() ^= 1;
     for (auto b : bad)
+    {
         link.receive(b, 2000);
+    }
     check(axis.command.mode == Axis::State::Off, "错误校验和不能执行运动");
     axis.foc.iq_ref_a = .2f;
     axis.foc.iq_a = -.1f;
@@ -113,7 +121,9 @@ int main()
     axis.command.pos_tgt_rad = 5;
     axis.estimate.pos_est_rad = 4;
     for (unsigned i = 0; i < 6; ++i)
+    {
         link.sample();
+    }
     replies.clear();
     link.poll(2000);
     check(!replies.empty() && replies[0][2] == 0x24 && replies[0].size() == 81,
@@ -122,7 +132,9 @@ int main()
     DebugLink clean(axis, sink);
     replies.clear();
     for (unsigned i = 0; i < 30; ++i)
+    {
         clean.sample();
+    }
     clean.poll(0);
     float fields[8];
     std::memcpy(fields, replies[0].data() + 15, 32);

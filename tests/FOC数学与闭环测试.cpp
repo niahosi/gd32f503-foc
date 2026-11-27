@@ -31,7 +31,9 @@ void testFocPhysics()
                                 (-ia - 1.73205080757f * ibeta) * 0.5f};
         require(item.current(phase, 0.05f, 0.0f, 12.0f, duty), "电流环仿真不能产生无效输出");
         for (float value : duty.phase)
+        {
             require(value >= 0.4f && value <= 0.6f, "调试调制度必须留出采样窗口");
+        }
         const float va = 12.0f * (2.0f * duty.phase[0] - duty.phase[1] - duty.phase[2]) / 3.0f;
         const float vb = 12.0f * (duty.phase[1] - duty.phase[2]) * 0.57735026919f;
         /* 独立 RL 被控对象：R=2 Ω、L=2 mH，只用于数值测试，不作为实机电机参数。 */
@@ -59,7 +61,9 @@ void testFocPhysics()
     }
     const float zero[3] = {0, 0, 0};
     for (unsigned i = 0; i < 10000; ++i)
+    {
         item.current(zero, 100.0f, 100.0f, 12.0f, duty);
+    }
     require(std::hypot(item.ud_mod, item.uq_mod) <= 0.900001f, "饱和时电压矢量必须受限且积分有界");
     require(!item.current(zero, 0, 0, std::numeric_limits<float>::quiet_NaN(), duty),
             "非有限母线不能进入调制");
@@ -70,18 +74,22 @@ void testSamplingOffset()
 {
     require(pwm_config::default_sample_offset_ticks == 296U &&
                 pwm_config::sample_end_margin_ticks == 74U,
-            "G491 的 200/50 计数应按实际时钟等效迁移");
+            "F503 默认采样偏移与顶部裕量应分别为 296 和 74 个计数");
     require(pwm_config::period_ticks == 4200U && control_config::frequency_hz == 30000U,
             "30 kHz 中心对齐 PWM 应使用 ARR=4200");
     require(adc_config::hardware.settle_samples == 360U, "建立期应保持 12 ms");
+    require(pwm_config::current_conversion_ticks == 492U, "双 ADC 两拍转换（28.5 采样周期）应占用 492 个定时器计数");
     auto window = pwm_config::samplingWindow(2100U, 296U);
     require(window.valid && window.trigger_ticks == 2396U && window.available_ticks == 3904U &&
                 !window.clamped,
             "30 kHz 中性占空比应提供 15.492 微秒采样窗口");
-    require(std::abs(296.0 / 252.0 - 200.0 / 170.0) < 1.0 / 252.0, "偏移时间应保留 G491 等效值");
     window = pwm_config::samplingWindow(2200U, 400U);
     require(window.valid && window.trigger_ticks == 2600U, "触发点应随最大相比较值变化");
-    window = pwm_config::samplingWindow(3500U, 700U);
+    require(pwm_config::samplingWindow(3680U, 296U).valid &&
+                !pwm_config::samplingWindow(3681U, 296U).valid &&
+                pwm_config::maximumDuty(296U) == 3679.0f / 4200.0f,
+            "默认偏移下窗口边界应容纳两拍转换及裕量，最大占空比再留一个计数");
+    window = pwm_config::samplingWindow(3600U, 700U);
     require(window.clamped && window.trigger_ticks == 4126U && !window.valid,
             "触发点截顶后仍应拒绝转换时间不足的窗口");
     window = pwm_config::samplingWindow(2000U, 2200U);
@@ -112,12 +120,16 @@ void testFixedCostPhase()
                 "全象限多项式应与独立三角函数参考一致");
     };
     for (uint32_t index = 0; index < 4096U; ++index)
+    {
         check(index << 20U);
+    }
     const uint32_t boundaries[] = {0U,          1U,          0x1fffffffU, 0x20000000U,
                                    0x3fffffffU, 0x40000000U, 0x7fffffffU, 0x80000000U,
                                    0xbfffffffU, 0xc0000000U, UINT32_MAX,  1649268480U};
     for (uint32_t phase : boundaries)
+    {
         check(phase);
+    }
 }
 } // namespace
 int main()

@@ -25,7 +25,9 @@ static void clear_errors(void)
 bool flash_storage_erase(uint32_t address, uint32_t length)
 {
     if (!range_valid(address, length) || address % FLASH_PAGE_BYTES || length % FLASH_PAGE_BYTES)
+    {
         return false;
+    }
 #ifdef APP_FLASH_GUARD
     extern void app_prepare_flash(void);
     app_prepare_flash();
@@ -47,7 +49,9 @@ bool flash_storage_erase(uint32_t address, uint32_t length)
 bool flash_storage_program(uint32_t address, const void *data, uint32_t length)
 {
     if (data == 0 || !range_valid(address, length) || address % 4U || length % 4U)
+    {
         return false;
+    }
     fmc_unlock();
     clear_errors();
     for (uint32_t offset = 0; offset < length; offset += 4U)

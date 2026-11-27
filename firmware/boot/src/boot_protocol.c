@@ -36,14 +36,6 @@ static boot_protocol_context_t context;
 static uint8_t rx_buffer[BOOT_AAC_FRAME_SIZE];
 static uint8_t rx_length;
 
-static uint32_t get_u32(const uint8_t *bytes) {
-    uint32_t value;
-    memcpy(&value, bytes, sizeof(value));
-    return value;
-}
-
-static void put_u32(uint8_t *bytes, uint32_t value) { memcpy(bytes, &value, sizeof(value)); }
-
 static uint8_t checksum(const uint8_t frame[BOOT_AAC_FRAME_SIZE]) {
     uint8_t sum = 0U;
     for (uint8_t i = BOOT_AAC_CHECKSUM_START;
@@ -66,12 +58,11 @@ static void make_response(const uint8_t request[BOOT_AAC_FRAME_SIZE],
     response[3] = BOOT_AAC_RESPONSE;
     /* 广播请求也必须由真实设备 ID 应答，与 Keil Boot 一致。 */
     response[BOOT_AAC_DEVICE_ID_OFFSET] = context.device_id;
-    put_u32(&response[BOOT_AAC_DATA_OFFSET], data);
-    response[BOOT_AAC_CHECKSUM_OFFSET] = checksum(response);
+    boot_protocol_set_response_value(response, data);
 }
 
 void boot_protocol_set_response_value(uint8_t response[BOOT_AAC_FRAME_SIZE], uint32_t value) {
-    put_u32(&response[BOOT_AAC_DATA_OFFSET], value);
+    memcpy(&response[BOOT_AAC_DATA_OFFSET], &value, sizeof(value));
     response[BOOT_AAC_CHECKSUM_OFFSET] = checksum(response);
 }
 
@@ -85,7 +76,10 @@ bool boot_protocol_push_byte(uint8_t byte, uint8_t frame[BOOT_AAC_FRAME_SIZE]) {
     uint8_t *buffer=rx_buffer;
 
     if (rx_length == 0U) {
-        if (byte != BOOT_AAC_HEADER0) return false;
+        if (byte != BOOT_AAC_HEADER0)
+        {
+            return false;
+        }
         buffer[0] = byte;
         rx_length = 1U;
         return false;
@@ -94,14 +88,23 @@ bool boot_protocol_push_byte(uint8_t byte, uint8_t frame[BOOT_AAC_FRAME_SIZE]) {
         (rx_length == 2U && byte != BOOT_AAC_LENGTH) ||
         (rx_length == 3U && byte != BOOT_AAC_REQUEST)) {
         rx_length = byte == BOOT_AAC_HEADER0 ? 1U : 0U;
-        if (rx_length != 0U) buffer[0] = byte;
+        if (rx_length != 0U)
+        {
+            buffer[0] = byte;
+        }
         return false;
     }
     buffer[rx_length++] = byte;
-    if (rx_length < BOOT_AAC_FRAME_SIZE) return false;
+    if (rx_length < BOOT_AAC_FRAME_SIZE)
+    {
+        return false;
+    }
     if (!valid_request(buffer)) {
         rx_length = byte == BOOT_AAC_HEADER0 ? 1U : 0U;
-        if (rx_length != 0U) buffer[0] = byte;
+        if (rx_length != 0U)
+        {
+            buffer[0] = byte;
+        }
         return false;
     }
     memcpy(frame, buffer, BOOT_AAC_FRAME_SIZE);
@@ -113,7 +116,8 @@ static boot_protocol_result_t process_object_write(const uint8_t request[BOOT_AA
                                                    uint8_t response[BOOT_AAC_FRAME_SIZE]) {
     const uint8_t index = request[BOOT_AAC_COMMAND_OFFSET] & 0x3FU;
     const uint8_t sub_index = request[BOOT_AAC_SUB_INDEX_OFFSET];
-    const uint32_t data = get_u32(&request[BOOT_AAC_DATA_OFFSET]);
+    uint32_t data;
+    memcpy(&data, &request[BOOT_AAC_DATA_OFFSET], sizeof(data));
     uint32_t result = data;
     boot_protocol_result_t action = BOOT_PROTOCOL_RESPONSE;
 
@@ -130,13 +134,25 @@ static boot_protocol_result_t process_object_write(const uint8_t request[BOOT_AA
     } else if (sub_index == BOOT_ELA_SUB_INDEX_IMAGE_CODE &&
                context.state == BOOT_UPDATE_STATE_CONFIG) {
         context.image_code = data;
-        if (data != BOOT_IMAGE_CODE) result = BOOT_RESPONSE_INVALID_IMAGE_CODE;
-        else result = 0U;
+        if (data != BOOT_IMAGE_CODE)
+        {
+            result = BOOT_RESPONSE_INVALID_IMAGE_CODE;
+        }
+        else
+        {
+            result = 0U;
+        }
     } else if (sub_index == BOOT_ELA_SUB_INDEX_IMAGE_SIZE &&
                context.state == BOOT_UPDATE_STATE_CONFIG) {
         context.image_size = data;
-        if (data < 8U || data > FLASH_IMAGE_MAX_SIZE) result = BOOT_RESPONSE_INVALID_IMAGE_SIZE;
-        else result = 0U;
+        if (data < 8U || data > FLASH_IMAGE_MAX_SIZE)
+        {
+            result = BOOT_RESPONSE_INVALID_IMAGE_SIZE;
+        }
+        else
+        {
+            result = 0U;
+        }
     } else if (sub_index == BOOT_ELA_SUB_INDEX_CONFIG && data == BOOT_ELA_WRITE_IMAGE_VALUE) {
         if (context.state != BOOT_UPDATE_STATE_CONFIG || context.image_code != BOOT_IMAGE_CODE ||
             !boot_flash_begin_image(context.image_size)) {
@@ -201,7 +217,10 @@ static boot_protocol_result_t process_image_data(const uint8_t request[BOOT_AAC_
         context.last_packet_index = packet_index;
         context.has_last_packet = true;
         ++context.expected_index;
-        if (last && boot_flash_written_size() != context.image_size) result = 3U;
+        if (last && boot_flash_written_size() != context.image_size)
+        {
+            result = 3U;
+        }
     }
     make_response(request, response, result);
     return BOOT_PROTOCOL_RESPONSE;
@@ -217,8 +236,17 @@ boot_protocol_result_t boot_protocol_process(const uint8_t request[BOOT_AAC_FRAM
         return BOOT_PROTOCOL_NO_RESPONSE;
     }
     const uint8_t command = request[BOOT_AAC_COMMAND_OFFSET] >> 6U;
-    if (command == BOOT_ELA_COMMAND_OBJECT_READ) return process_object_read(request, response);
-    if (command == BOOT_ELA_COMMAND_OBJECT_WRITE) return process_object_write(request, response);
-    if (command == BOOT_ELA_COMMAND_IMAGE_DATA) return process_image_data(request, response);
+    if (command == BOOT_ELA_COMMAND_OBJECT_READ)
+    {
+        return process_object_read(request, response);
+    }
+    if (command == BOOT_ELA_COMMAND_OBJECT_WRITE)
+    {
+        return process_object_write(request, response);
+    }
+    if (command == BOOT_ELA_COMMAND_IMAGE_DATA)
+    {
+        return process_image_data(request, response);
+    }
     return BOOT_PROTOCOL_NO_RESPONSE;
 }

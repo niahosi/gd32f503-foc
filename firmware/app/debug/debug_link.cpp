@@ -7,23 +7,25 @@
 
 namespace
 {
-uint16_t crc16(const uint8_t* bytes, unsigned size)
+uint16_t crc16(const uint8_t *bytes, unsigned size)
 {
     uint16_t crc = 0xFFFFU;
     for (unsigned i = 0; i < size; ++i)
     {
         crc ^= bytes[i];
         for (unsigned bit = 0; bit < 8; ++bit)
+        {
             crc = (crc >> 1U) ^ ((crc & 1U) ? 0xA001U : 0U);
+        }
     }
     return crc;
 }
-uint16_t read16(const uint8_t* p)
+uint16_t read16(const uint8_t *p)
 {
     return uint16_t(p[0]) | (uint16_t(p[1]) << 8U);
 }
 } // namespace
-void DebugLink::frame(uint8_t id, const void* payload, unsigned length)
+void DebugLink::frame(uint8_t id, const void *payload, unsigned length)
 {
     uint8_t bytes[246]{0xAAU, 0x55U, id, static_cast<uint8_t>(length)};
     std::memcpy(bytes + 4, payload, length);
@@ -31,24 +33,34 @@ void DebugLink::frame(uint8_t id, const void* payload, unsigned length)
     bytes[length + 4] = static_cast<uint8_t>(crc);
     bytes[length + 5] = static_cast<uint8_t>(crc >> 8U);
     if (!send_(bytes, length + 6U))
+    {
         ++dropped;
+    }
     else
+    {
         ++sent;
+    }
 }
 void DebugLink::ack(uint8_t command, bool ok)
 {
     const uint8_t payload[]{command, static_cast<uint8_t>(ok ? 0U : 1U)};
     if (!ok)
+    {
         ++rejected;
+    }
     frame(3U, payload, sizeof(payload));
 }
 void DebugLink::receive(uint8_t byte, uint32_t now_ms)
 {
     if (rx_size_ != 0U && now_ms - rx_ms_ > 100U)
+    {
         rx_size_ = 0;
+    }
     rx_ms_ = now_ms;
     if (rx_size_ == 0U && byte != 0xAAU)
+    {
         return;
+    }
     if (rx_size_ == 1U && byte != 0x55U)
     {
         rx_size_ = byte == 0xAAU ? 1U : 0U;
@@ -64,34 +76,45 @@ void DebugLink::receive(uint8_t byte, uint32_t now_ms)
     if (rx_size_ >= 6U && rx_size_ == unsigned(rx_[3]) + 6U)
     {
         if (read16(rx_ + rx_size_ - 2U) == crc16(rx_ + 2, rx_size_ - 4U))
+        {
             process(now_ms);
+        }
         else
+        {
             ++rejected;
+        }
         rx_size_ = 0;
     }
 }
-bool DebugLink::parameter(uint16_t id, float& value, bool write)
+bool DebugLink::parameter(uint16_t id, float &value, bool write)
 {
     if (write && (!std::isfinite(value) || axis_.command.mode != Axis::State::Off))
+    {
         return false;
+    }
     switch (id)
     {
     case 0x01:
         if (write)
+        {
             return false;
+        }
         value = 3;
         return true;
     case 0x16:
         if (write)
+        {
             return false;
+        }
         value = device_id_read();
         return true;
     case 0x60:
         if (write)
         {
-            if (value < 100 || value > 5000 || value != std::floor(value) ||
-                30000U % static_cast<uint32_t>(value))
+            if (value < 100 || value > 5000 || value != std::floor(value) || 30000U % static_cast<uint32_t>(value))
+            {
                 return false;
+            }
             const auto mask = __get_PRIMASK();
             __disable_irq();
             sample_hz = static_cast<uint32_t>(value);
@@ -105,19 +128,25 @@ bool DebugLink::parameter(uint16_t id, float& value, bool write)
         {
             if (value < 0 || value > 4200 || value != std::floor(value) ||
                 pwm_config::maximumDuty(static_cast<uint32_t>(value)) <= 0)
+            {
                 return false;
+            }
             axis_.config.adc_offset_ticks = static_cast<uint32_t>(value);
         }
         value = static_cast<float>(axis_.config.adc_offset_ticks);
         return true;
     case 0x61:
         if (write)
+        {
             return false;
+        }
         value = static_cast<float>(dropped + queue_dropped);
         return true;
     case 0x62:
         if (write)
+        {
             return false;
+        }
         value = static_cast<float>(lease_timeouts);
         return true;
     default:
@@ -127,7 +156,7 @@ bool DebugLink::parameter(uint16_t id, float& value, bool write)
 void DebugLink::process(uint32_t now_ms)
 {
     const unsigned id = rx_[2], length = rx_[3];
-    const uint8_t* payload = rx_ + 4;
+    const uint8_t *payload = rx_ + 4;
     if (id == 4U && length == 0U)
     {
         heartbeat_ms_ = now_ms;
@@ -141,27 +170,45 @@ void DebugLink::process(uint32_t now_ms)
         const auto mode = payload[0];
         bool ok = std::isfinite(target) && (mode == 0U || mode == 2U || mode == 3U || mode == 4U);
         if (mode == 2U)
+        {
             ok = ok && std::abs(target) <= axis_.config.curr_lim_a;
+        }
         if (mode == 3U)
+        {
             ok = ok && std::abs(target) <= axis_.config.vel_lim_rad_s;
+        }
         if (mode == 4U)
+        {
             ok = ok && std::abs(target) <= 1000000.0f;
+        }
         if (mode != 0U)
+        {
             ok = ok && axis_.runtime.power_state != Axis::PowerState::Fault;
+        }
         if (ok)
         {
             if (mode == 0U)
+            {
                 axis_.stopControl();
+            }
             else
             {
                 if (!owned)
+                {
                     axis_.stopControl();
+                }
                 if (mode == 2U)
+                {
                     axis_.command.iq_tgt_a = target;
+                }
                 if (mode == 3U)
+                {
                     axis_.command.vel_tgt_rad_s = target;
+                }
                 if (mode == 4U)
+                {
                     axis_.command.pos_tgt_rad = target;
+                }
                 heartbeat_ms_ = now_ms;
                 heartbeat_sample_ = sample_count_;
                 owned = true;
@@ -222,7 +269,9 @@ void DebugLink::process(uint32_t now_ms)
         const auto parameter_id = read16(payload);
         float value = 0;
         if (length == 6U)
+        {
             std::memcpy(&value, payload + 2, sizeof(value));
+        }
         const bool ok = parameter(parameter_id, value, length == 6U);
         uint8_t response[7];
         std::memcpy(response, payload, 2);
@@ -230,7 +279,9 @@ void DebugLink::process(uint32_t now_ms)
         response[6] = ok ? 1U : 0U;
         frame(id == 0x10U ? 0x11U : 0x13U, response, sizeof(response));
         if (!ok)
+        {
             ++rejected;
+        }
         return;
     }
     ack(static_cast<uint8_t>(id), false);
@@ -252,7 +303,9 @@ void DebugLink::sample()
         fraction_ = 0;
     }
     if (++divider_ < 30000U / sample_hz)
+    {
         return;
+    }
     divider_ = 0;
     const unsigned next = (head_ + 1U) % queue_size;
     if (next == tail_)
@@ -260,7 +313,7 @@ void DebugLink::sample()
         ++queue_dropped;
         return;
     }
-    auto& s = queue_[head_];
+    auto &s = queue_[head_];
     s.timestamp = timestamp_us_;
     s.state = axis_.runtime.state == Axis::State::Fault         ? 3U
               : axis_.runtime.state == Axis::State::Calibrating ? 1U
@@ -271,8 +324,8 @@ void DebugLink::sample()
     s.fault = (error & Axis::Bus ? 1U : 0U) | (error & Axis::Overcurrent ? 4U : 0U) |
               (error & Axis::EncoderFault ? 16U : 0U) |
               (error & (Axis::Deadline | Axis::AdcTimeout | Axis::HardwareStop) ? 32U : 0U) |
-              (error & (Axis::Driver | Axis::Calibration | Axis::Sample | Axis::Exception |
-                        Axis::Modulation | Axis::ControllerFault)
+              (error & (Axis::Driver | Axis::Calibration | Axis::Sample | Axis::Exception | Axis::Modulation |
+                        Axis::ControllerFault)
                    ? 64U
                    : 0U);
     s.channels[0] = axis_.foc.iq_ref_a;
@@ -306,7 +359,7 @@ void DebugLink::poll(uint32_t now_ms)
     for (unsigned count = 0; tail_ != head_ && count < 4U; ++count)
     {
         __DMB();
-        const auto& s = queue_[tail_];
+        const auto &s = queue_[tail_];
         uint8_t payload[75];
         const float unavailable = NAN;
         std::memcpy(payload, &s.timestamp, 4);

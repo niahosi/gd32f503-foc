@@ -32,7 +32,6 @@ def test_actual_firmware_wire_format(tmp_path):
         fw / 'app/motor/encoder.cpp',
         fw / 'app/motor/current_sense.cpp',
         fw / 'app/motor/foc.cpp',
-        fw / 'app/motor/rotor_calibration.cpp',
         fw / 'app/motor/trapezoid_trajectory.cpp',
         fw / 'app/main/device_config.cpp',
         fw / 'app/debug/debug_link.cpp',

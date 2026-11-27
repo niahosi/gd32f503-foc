@@ -44,8 +44,12 @@ void run(float target, float initial_velocity, float acceleration, float deceler
 int main()
 {
     for (float target : {-100.f, -1.f, 0.f, .01f, 1.f, 100.f})
+    {
         for (float initial_velocity : {-30.f, -5.f, 0.f, 5.f, 30.f})
+        {
             run(target, initial_velocity, 40, 60);
+        }
+    }
     TrapezoidTrajectory trajectory;
     trajectory.initialize({.0002f, 20, 20, 10});
     trajectory.reset(0);
@@ -58,7 +62,9 @@ int main()
               std::abs(trajectory.state.duration_s - 2 * std::sqrt(1.f / 20)) < .00001f,
           "短距离应退化为三角轨迹");
     for (unsigned i = 0; i < 100; ++i)
+    {
         trajectory.update(10, 20, ref);
+    }
     const float previous_velocity = ref.vel_ref_rad_s;
     trajectory.cfg.acc_lim_rad_s2 = 10;
     trajectory.cfg.dec_lim_rad_s2 = 30;

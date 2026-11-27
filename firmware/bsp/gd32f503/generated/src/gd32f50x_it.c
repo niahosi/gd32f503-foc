@@ -37,8 +37,6 @@ OF SUCH DAMAGE.
 /* External Includes*/
 /* user code [External Includes] begin */
 #include "app.h"
-#include "rtt_debug.h"
-
 
 /* user code [External Includes] end */
 
@@ -48,9 +46,10 @@ OF SUCH DAMAGE.
 /* user code [Private Type Definitions] end */
 
 /* Private Macros */
-#define SRAM_ECC_ERROR_HANDLE(s) \
-    do {                         \
-    } while(1)
+#define SRAM_ECC_ERROR_HANDLE(s)                                                                                       \
+    do                                                                                                                 \
+    {                                                                                                                  \
+    } while (1)
 
 /* user code [Private Macros] begin */
 
@@ -89,7 +88,8 @@ void nvic_exception_irq_enable(IRQn_Type nvic_irq, uint8_t nvic_irq_pre_priority
     uint32_t nvic_priority;
 
     /* check for nvic_irq values */
-    if(nvic_irq < MemoryManagement_IRQn || nvic_irq > SysTick_IRQn){
+    if (nvic_irq < MemoryManagement_IRQn || nvic_irq > SysTick_IRQn)
+    {
         /* do not set priorities for these IRQs */
         return;
     }
@@ -98,24 +98,68 @@ void nvic_exception_irq_enable(IRQn_Type nvic_irq, uint8_t nvic_irq_pre_priority
     nvic_prigroup = NVIC_GetPriorityGrouping();
 
     /* encode pre-emption and sub-priority into a single priority value */
-    nvic_priority = NVIC_EncodePriority(nvic_prigroup,(uint32_t)nvic_irq_pre_priority,(uint32_t)nvic_irq_sub_priority);
+    nvic_priority =
+        NVIC_EncodePriority(nvic_prigroup, (uint32_t)nvic_irq_pre_priority, (uint32_t)nvic_irq_sub_priority);
 
     /* set the encoded priority for the IRQ */
     NVIC_SetPriority(nvic_irq, nvic_priority);
 
     /* enable core exceptions */
-    switch (nvic_irq){
+    switch (nvic_irq)
+    {
+    case MemoryManagement_IRQn:
+        SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk; /* memory Management fault */
+        break;
+    case BusFault_IRQn:
+        SCB->SHCSR |= SCB_SHCSR_BUSFAULTENA_Msk; /* bus fault */
+        break;
+    case UsageFault_IRQn:
+        SCB->SHCSR |= SCB_SHCSR_USGFAULTENA_Msk; /* usage fault */
+        break;
+    case DebugMonitor_IRQn:
+        CoreDebug->DEMCR |= CoreDebug_DEMCR_MON_EN_Msk; /* debug monitor interrupt */
+        break;
+
+    case NonMaskableInt_IRQn:
+    case HardFault_IRQn:
+    case SVCall_IRQn:
+    case PendSV_IRQn:
+        /* these core exceptions are fixed to be enabled */
+        break;
+    case SysTick_IRQn:
+        /* should be configured by systick_config */
+        break;
+
+    default:
+        /* no action required for unhandled core exceptions in this context */
+        break;
+    }
+}
+
+/*!
+    \brief      disable NVIC interrupt request
+    \param[in]  nvic_irq: the NVIC interrupt request, detailed in IRQn_Type
+    \param[out] none
+    \retval     none
+*/
+void nvic_exception_irq_disable(IRQn_Type nvic_irq)
+{
+    if ((int32_t)(nvic_irq) <= SysTick_IRQn)
+    {
+        /* disable core exceptions */
+        switch (nvic_irq)
+        {
         case MemoryManagement_IRQn:
-            SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk;        /* memory Management fault */
+            SCB->SHCSR &= ~SCB_SHCSR_MEMFAULTENA_Msk; /* memory management fault */
             break;
         case BusFault_IRQn:
-            SCB->SHCSR |= SCB_SHCSR_BUSFAULTENA_Msk;        /* bus fault */
+            SCB->SHCSR &= ~SCB_SHCSR_BUSFAULTENA_Msk; /* bus fault */
             break;
         case UsageFault_IRQn:
-            SCB->SHCSR |= SCB_SHCSR_USGFAULTENA_Msk;        /* usage fault */
+            SCB->SHCSR &= ~SCB_SHCSR_USGFAULTENA_Msk; /* usage fault */
             break;
         case DebugMonitor_IRQn:
-            CoreDebug->DEMCR |= CoreDebug_DEMCR_MON_EN_Msk; /* debug monitor interrupt */
+            CoreDebug->DEMCR &= ~CoreDebug_DEMCR_MON_EN_Msk; /* debug monitor interrupt */
             break;
 
         case NonMaskableInt_IRQn:
@@ -131,48 +175,10 @@ void nvic_exception_irq_enable(IRQn_Type nvic_irq, uint8_t nvic_irq_pre_priority
         default:
             /* no action required for unhandled core exceptions in this context */
             break;
-    }
-}
-
-/*!
-    \brief      disable NVIC interrupt request
-    \param[in]  nvic_irq: the NVIC interrupt request, detailed in IRQn_Type
-    \param[out] none
-    \retval     none
-*/
-void nvic_exception_irq_disable(IRQn_Type nvic_irq)
-{
-    if((int32_t)(nvic_irq) <= SysTick_IRQn){
-        /* disable core exceptions */
-        switch (nvic_irq){
-            case MemoryManagement_IRQn:
-                SCB->SHCSR &= ~SCB_SHCSR_MEMFAULTENA_Msk;        /* memory management fault */
-                break;
-            case BusFault_IRQn:
-                SCB->SHCSR &= ~SCB_SHCSR_BUSFAULTENA_Msk;        /* bus fault */
-                break;
-            case UsageFault_IRQn:
-                SCB->SHCSR &= ~SCB_SHCSR_USGFAULTENA_Msk;        /* usage fault */
-                break;
-            case DebugMonitor_IRQn:
-                CoreDebug->DEMCR &= ~CoreDebug_DEMCR_MON_EN_Msk; /* debug monitor interrupt */
-                break;
-
-            case NonMaskableInt_IRQn:
-            case HardFault_IRQn:
-            case SVCall_IRQn:
-            case PendSV_IRQn:
-                /* these core exceptions are fixed to be enabled */
-                break;
-            case SysTick_IRQn:
-                /* should be configured by systick_config */
-                break;
-
-            default:
-                /* no action required for unhandled core exceptions in this context */
-                break;
         }
-    }else{
+    }
+    else
+    {
         /* do nothing */
     }
 }
@@ -190,14 +196,20 @@ void NMI_Handler(void)
 
     /* user code [NMI_IRQn local 0] end */
 
-    if(SET == syscfg_sram_ecc_flag_get(SYSCFG_SRAMECCSTAT_SRAMECCMEIF)) {
+    if (SET == syscfg_sram_ecc_flag_get(SYSCFG_SRAMECCSTAT_SRAMECCMEIF))
+    {
         SRAM_ECC_ERROR_HANDLE("SRAM non-correction event detected\r\n");
-    } else if(SET == syscfg_sram_ecc_flag_get(SYSCFG_SRAMECCSTAT_SRAMECCSEIF)) {
+    }
+    else if (SET == syscfg_sram_ecc_flag_get(SYSCFG_SRAMECCSTAT_SRAMECCSEIF))
+    {
         SRAM_ECC_ERROR_HANDLE("SRAM single bit correction event detected\r\n");
-    } else {
+    }
+    else
+    {
         /* if NMI exception occurs, go to infinite loop */
         /* HXTAL clock monitor NMI error or NMI pin error */
-        while(1) {
+        while (1)
+        {
         }
     }
 
@@ -218,7 +230,8 @@ void HardFault_Handler(void)
     app_fault_stop();
 
     /* user code [HardFault_IRQn local 0] end */
-    while(1) {
+    while (1)
+    {
         /* user code [HardFault_IRQn local 1] begin */
 
         /* user code [HardFault_IRQn local 1] end */
@@ -237,7 +250,8 @@ void SVC_Handler(void)
     app_fault_stop();
 
     /* user code [SVC_IRQn local 0] end */
-    while(1) {
+    while (1)
+    {
         /* user code [SVC_IRQn local 1] begin */
 
         /* user code [SVC_IRQn local 1] end */
@@ -256,7 +270,8 @@ void PendSV_Handler(void)
     app_fault_stop();
 
     /* user code [PendSV_IRQn local 0] end */
-    while(1) {
+    while (1)
+    {
         /* user code [PendSV_IRQn local 1] begin */
 
         /* user code [PendSV_IRQn local 1] end */
@@ -275,7 +290,6 @@ void SysTick_Handler(void)
     /* 生成器已将 SysTick 配为 1 ms，此处转发应用时基。 */
     app_tick_1ms();
 
-
     /* user code [SysTick_IRQn local 0] end */
 
     /* user code [SysTick_IRQn local 1] begin */
@@ -291,19 +305,22 @@ void SysTick_Handler(void)
 */
 void ADC0_1_IRQHandler(void)
 {
-    /* user code [ADC0_1_IRQn local 0] begin */
-    if (adc_interrupt_flag_get(ADC0, ADC_INT_FLAG_EOIC) != RESET)
+    /* user code [ADC0_1_IRQn local 0] begin */ 
+    //NOTE - 注入组
+    if (adc_interrupt_flag_get(ADC0, ADC_INT_FLAG_EOIC) != RESET) 
     {
         const uint32_t start_cycles = DWT->CYCCNT;
         adc_interrupt_flag_clear(ADC0, ADC_INT_FLAG_EOIC);
         app_adc_sample();
-        rtt_debug_sample();
+        rtt_debug_sample(); // NOTE - 按分频把本拍16通道数据塞进无锁环形队列
         app_adc_last_cycles = DWT->CYCCNT - start_cycles;
         if (app_adc_last_cycles > app_adc_max_cycles)
         {
             app_adc_max_cycles = app_adc_last_cycles;
         }
     }
+
+    //NOTE - 规则组
     if (adc_interrupt_flag_get(ADC0, ADC_INT_FLAG_EORC) != RESET)
     {
         adc_interrupt_flag_clear(ADC0, ADC_INT_FLAG_EORC);
@@ -332,7 +349,6 @@ void EXTI10_15_IRQHandler(void)
         exti_interrupt_flag_clear(EXTI_15);
         app_encoder_index();
     }
-
 
     /* user code [EXTI10_15_IRQn local 0] end */
 

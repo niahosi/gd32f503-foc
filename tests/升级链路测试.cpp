@@ -29,7 +29,9 @@ Frame frame(uint8_t command, uint8_t sub, uint32_t value, uint8_t id = 3)
     Frame f{0x1A, 0x7E, 14, 1, id, command, sub, 0, 0, 0, 0, 0, 14, 13};
     std::memcpy(f.data() + 7, &value, 4);
     for (unsigned i = 2; i < 11; ++i)
+    {
         f[11] += f[i];
+    }
     return f;
 }
 uint32_t responseValue(const Frame& f)
@@ -45,7 +47,9 @@ uint32_t send(const Frame& f)
           "合法升级帧应答");
     uint8_t sum = 0;
     for (unsigned i = 2; i < 11; ++i)
+    {
         sum += answer[i];
+    }
     check(answer[3] == 0x81 && answer[4] == 3 && answer[11] == sum, "升级应答 ID 和校验正确");
     return responseValue(answer);
 }
@@ -53,7 +57,9 @@ std::vector<uint8_t> image()
 {
     std::vector<uint8_t> bytes(1051U);
     for (unsigned i = 0; i < bytes.size(); ++i)
+    {
         bytes[i] = static_cast<uint8_t>(i * 17U + 3U);
+    }
     const uint32_t stack = 0x20002000U, reset = FLASH_APP_ADDR + 0x101U;
     std::memcpy(bytes.data(), &stack, 4);
     std::memcpy(bytes.data() + 4, &reset, 4);
@@ -74,7 +80,9 @@ void stage(const std::vector<uint8_t>& bytes)
         const auto f = frame(count | (offset + count == bytes.size() ? 0x10U : 0U), index, value);
         check(send(f) == 0, "升级数据应按序写入，包括序号 255/0 回绕");
         if (offset == 0U || offset == 1024U)
+        {
             check(send(f) == 0, "重复包只应答不能重复写入");
+        }
     }
     check(boot_flash_written_size() == bytes.size(), "接收长度应严格等于声明长度");
     check(send(frame(0x80, 3, boot_crc32(bytes.data(), bytes.size()))) == 0, "镜像 CRC 应通过");
@@ -148,10 +156,12 @@ void testInvalidVectors()
     std::memcpy(bytes.data(), &wrong_stack, 4);
     check(boot_flash_begin_image(bytes.size()), "可接收载荷后再校验向量");
     for (unsigned offset = 0; offset < bytes.size(); offset += 4U)
+    {
         check(boot_flash_append(
                   bytes.data() + offset,
                   static_cast<uint8_t>(bytes.size() - offset < 4U ? bytes.size() - offset : 4U)),
               "非法向量测试也应完整接收镜像");
+    }
     check(!boot_flash_finish_image(boot_crc32(bytes.data(), bytes.size())) &&
               !boot_flash_image_valid(),
           "即使 CRC 正确，也不能接受超过 F503 RAM 范围的 G491 栈地址");
@@ -168,13 +178,17 @@ void testFramingAndCrc()
     unsigned ready = 0;
     boot_protocol_push_byte(0x1A, decoded.data());
     for (auto byte : f)
+    {
         ready += boot_protocol_push_byte(byte, decoded.data());
+    }
     check(ready == 1 && decoded == f, "升级帧应支持前导噪声与逐字节重组");
     boot_protocol_push_byte(0x1A, decoded.data());
     boot_protocol_init(3);
     ready = 0;
     for (auto byte : f)
+    {
         ready += boot_protocol_push_byte(byte, decoded.data());
+    }
     check(ready == 1, "协议重新初始化必须撤销旧半帧");
     check(boot_flash_begin_image(8), "最短载荷可开始接收");
     const uint8_t zero[4] = {};

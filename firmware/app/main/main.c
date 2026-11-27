@@ -93,10 +93,10 @@ int main(void)
 
     msd_gpio_init();
     msd_adc0_init();
-    msd_timer0_init();
-    msd_timer2_init();
-    msd_usart1_init();
-    msd_usart2_init();
+    msd_timer0_init(); // NOTE - PWM
+    msd_timer2_init(); // NOTE - BAZ编码器
+    msd_usart1_init(); // NOTE - 调试串口
+    msd_usart2_init(); // NOTE - 接主控
 
     /* user code [local 2] begin */
     /* 外设初始化完成后进入 LED 调试应用，功率级保持关断。 */
@@ -107,8 +107,8 @@ int main(void)
     while (1)
     {
         /* user code [local 3] begin */
-        app_process();
-        __WFI();
+        app_process(); // NOTE -
+        __WFI();       // NOTE - 睡到下一次任意中断（1ms/5kHz/30kHz/串口）唤醒，省功耗
 
         /* user code [local 3] end */
     }

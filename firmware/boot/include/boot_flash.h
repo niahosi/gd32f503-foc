@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-bool boot_flash_erase_image(void);
 bool boot_flash_begin_image(uint32_t image_size);
 bool boot_flash_append(const uint8_t *data, uint8_t length);
 bool boot_flash_finish_image(uint32_t expected_crc);

@@ -1,0 +1,53 @@
+Level,Expression,Value,Refresh,Access
+0,"axis.command",,2,"public"
+ 1,"mode","Off (0)",2,"public"
+ 1,"pos_tgt_rad",0,2,"public"
+ 1,"vel_tgt_rad_s",0,2,"public"
+ 1,"iq_tgt_a",0,2,"public"
+ 1,"iq_ff_a",0,2,"public"
+ 1,"clear_errors",0,2,"public"
+ 1,"open_loop_vd_v",0,2,"public"
+ 1,"open_loop_vq_v",6,2,"public"
+ 1,"open_loop_hz",20,2,"public"
+ 1,"open_loop_max_duty",0.959999979,2,"public"
+ 1,"open_loop_use_encoder",1,2,"public"
+ 1,"open_loop_v_ramp_v_s",6,2,"public"
+0,"axis.config",,0,"public"
+0,"axis.runtime",,0,"public"
+0,"axis.estimate",,0,"public"
+0,"axis.encoder.estimate",,0,"public"
+0,"axis.encoder.calibration.status",,0,"public"
+0,"axis.foc.cfg",,0,"public"
+0,"axis.foc.id_ref_a",0,0,"public"
+0,"axis.foc.iq_ref_a",0,0,"public"
+0,"axis.foc.id_a",0,0,"public"
+0,"axis.foc.iq_a",0,0,"public"
+0,"axis.foc.ud_v",0,0,"public"
+0,"axis.foc.uq_v",0,0,"public"
+0,"axis.foc.angle_rad",0,0,"public"
+0,"axis.foc.voltage_limit_v",0,0,"public"
+0,"axis.foc.limited",0,0,"public"
+0,"axis.controller",,0,"public"
+0,"axis.pos_hold",,0,"public"
+0,"axis.trap_traj",,0,"public"
+0,"axis.current_sense.measurement",,0,"public"
+0,"uart_debug",,0,
+0,"serial_debug",,0,
+0,"app_uptime_ms",392538,0,
+0,"app_core_clock_hz",252000000,0,
+0,"app_sampling_ready",1,0,
+0,"app_hardware_stop_ready",1,0,
+0,"app_adc_ticks",11776249,0,
+0,"app_adc_max_cycles",2332,0,
+0,"app_guard_feeds",87792,0,
+0,"app_scope",,2,
+ 1,"trigger",0,2,"public"
+ 1,"active",0,2,"public"
+ 1,"done",1,2,"public"
+ 1,"count",512,2,"public"
+ 1,"uq_mod_snapshot",0.876080513,2,"public"
+ 1,"ia",,2,"public"
+ 1,"ib",,2,"public"
+ 1,"ic",,2,"public"
+ 1,"ic_recon",,2,"public"
+0,"axis",,0,

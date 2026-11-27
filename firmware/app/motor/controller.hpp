@@ -76,8 +76,4 @@ public:
      * @return true 计算成功，false 控制模式无效。
      */
     bool update(const Input& in, float pos_rad, float vel_rad_s);
-
-private:
-    /** @brief 浮点限幅辅助函数。 */
-    static float clamp(float val, float min, float max);
 };

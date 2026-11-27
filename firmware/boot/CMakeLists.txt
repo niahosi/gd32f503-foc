@@ -6,7 +6,7 @@ set(BOOT_GENERATED "${PROJECT_SOURCE_DIR}/firmware/bsp/gd32f503/generated")
 set(BOOT_LINKER "${PROJECT_SOURCE_DIR}/firmware/bsp/gd32f503/linker/gd32f503_boot.ld")
 add_executable(O30i_GD32F503_Boot
     src/main.c src/boot_protocol.c src/boot_flash.c src/boot_crc.c
-    ../bsp/gd32f503/flash_storage.c ../bsp/gd32f503/identity.c ../bsp/gd32f503/runtime.c ../bsp/gd32f503/system_startup.c
+    ../bsp/gd32f503/flash_storage.c ../bsp/gd32f503/identity.c ../bsp/gd32f503/startup_hooks.c
     "${BOOT_GENERATED}/startup/startup_gd32f50x.S"
     "${BOOT_GENERATED}/src/gd32f50x_init.c"
     "${BOOT_CMSIS}/src/system_gd32f50x.c"

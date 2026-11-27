@@ -21,7 +21,6 @@ def test_current_firmware_packets(tmp_path):
         fw / "app/motor/encoder.cpp",
         fw / "app/motor/current_sense.cpp",
         fw / "app/motor/foc.cpp",
-        fw / "app/motor/rotor_calibration.cpp",
         fw / "app/comm/legacy_protocol.cpp",
         fw / "app/main/device_config.cpp",
     ]

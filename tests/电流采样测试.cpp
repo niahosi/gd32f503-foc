@@ -51,7 +51,9 @@ void testAbValidity()
     item.initialize(config);
     item.startCalibration();
     for (unsigned i = 0; i < 2000 && item.state == CurrentSense::State::Calibrating; ++i)
+    {
         item.observe({{2048U, 2048U, static_cast<uint16_t>(i % 2 ? 4095 : 0)}, 931U});
+    }
     require(item.state == CurrentSense::State::Ready, "C 零偏异常不能阻止 A/B 完成标定");
     item.observe({{2000U, 2100U, 4095U}, 931U});
     require(item.measurement.current_valid && item.measurement.rail_mask == 4U &&
@@ -64,7 +66,9 @@ void testAbValidity()
     item.initialize(config);
     item.startCalibration();
     for (unsigned i = 0; i < 2000 && item.state == CurrentSense::State::Calibrating; ++i)
+    {
         item.observe({{0U, 2048U, 2048U}, 931U});
+    }
     require(item.state == CurrentSense::State::CalibrationFailed, "A/B 的非法零偏仍应使标定失败");
 }
 

@@ -72,9 +72,13 @@ void CurrentSense::observe(const AdcSample& sample)
             const uint16_t raw = sample.phase[phase];
             calibration_sum_[phase] += raw;
             if (raw < calibration_min_[phase])
+            {
                 calibration_min_[phase] = raw;
+            }
             if (raw > calibration_max_[phase])
+            {
                 calibration_max_[phase] = raw;
+            }
         }
         if (++measurement.calibration_samples == config_.baseline_samples)
         {
@@ -88,15 +92,19 @@ void CurrentSense::observe(const AdcSample& sample)
                 /* 拒绝偏离半参考超过 256 计数，或平均期间峰峰值超过 32 计数的零偏。 */
                 /* C 零偏照常记录，但只由 A/B 决定闭环标定能否通过。 */
                 if (phase < 2U)
+                {
                     valid = valid && __builtin_fabsf(offset - nominal_zero_count_) <= 256.0f &&
                             calibration_max_[phase] - calibration_min_[phase] <= 32;
+                }
             }
             state = valid ? State::Ready : State::CalibrationFailed;
         }
         return;
     }
     if (state == State::CalibrationFailed)
+    {
         return;
+    }
     if (state == State::Settling)
     {
         if (--settle_remaining_ == 0U)
@@ -149,8 +157,12 @@ void CurrentSense::startCalibration()
 void CurrentSense::invalidateCalibration()
 {
     measurement.current_valid = false;
-    for (float& current : measurement.current_a)
+    for (float &current : measurement.current_a)
+    {
         current = 0.0f;
+    }
     if (state == State::Ready || state == State::Calibrating || state == State::CalibrationFailed)
+    {
         state = State::Observing;
+    }
 }

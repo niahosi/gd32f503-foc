@@ -33,7 +33,6 @@ set(AXIS_SOURCES
     "${FW_ROOT}/app/motor/encoder.cpp"
     "${FW_ROOT}/app/motor/current_sense.cpp"
     "${FW_ROOT}/app/motor/foc.cpp"
-    "${FW_ROOT}/app/motor/rotor_calibration.cpp"
 )
 add_executable(foc_tests FOC数学与闭环测试.cpp "${FW_ROOT}/app/motor/foc.cpp")
 target_include_directories(foc_tests PRIVATE ${FW_INCLUDES})

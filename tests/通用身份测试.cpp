@@ -21,6 +21,7 @@ int main()
           "空白身份不写 Flash，保持 ID99");
     flash_fail_after = -1;
     for (unsigned hand = 0; hand < 2; ++hand)
+    {
         for (unsigned slot = 1; slot <= 5; ++slot)
         {
             check(dev_cfg_write_identity(hand, slot), "量产身份写入应成功");
@@ -30,6 +31,7 @@ int main()
             check(dev_cfg_initialize() && device_id_read() == expected, "重启保留身份且不重复写入");
             flash_fail_after = -1;
         }
+    }
     auto* record = reinterpret_cast<DevConfig*>(FLASH_HAND_ADDR);
     record->slot_check ^= 1;
     check(dev_cfg_initialize() && device_id_read() == 99 && motor_slot_read() == 0,

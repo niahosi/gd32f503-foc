@@ -1,5 +1,6 @@
 #include "axis.hpp"
 #include "motor_config.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -34,10 +35,8 @@ void ready(Axis& item)
     item.command.iq_tgt_a = .1f;
     item.controlTick();
 }
-void testStartup(Axis::State requested = Axis::State::Velocity,
-                 bool position_during_calibration = false)
+Axis::CurrentInput startAndCalibrateCurrent(Axis& item, Axis::State requested)
 {
-    Axis item;
     item.initialize(65000U);
     auto input = inputReady();
     item.current_sense.observe({{2048, 2048, 2048}, 931});
@@ -66,8 +65,15 @@ void testStartup(Axis::State requested = Axis::State::Velocity,
     item.current_sense.observe({{2040, 2050, 2048}, 931});
     item.currentTick(input);
     check(item.runtime.power_state == Axis::PowerState::Ready, "下一有效采样拍才进入就绪");
+    return input;
+}
+void testStartup(Axis::State requested = Axis::State::Velocity,
+                 bool position_during_calibration = false)
+{
+    Axis item;
+    auto input = startAndCalibrateCurrent(item, requested);
     item.controlTick();
-    out = item.currentTick(input);
+    auto out = item.currentTick(input);
     check(out.enable && out.guard_ms == 20U &&
               item.runtime.power_state == Axis::PowerState::EncoderCalibration,
           "未建立电角度应自动进入搜 Z 电流环并开启硬件看门狗");
@@ -81,9 +87,10 @@ void testStartup(Axis::State requested = Axis::State::Velocity,
     for (unsigned tick = 1;
          tick < 30000U && item.runtime.power_state == Axis::PowerState::EncoderCalibration; ++tick)
     {
-        if (tick % 6U == 0U &&
-            item.encoder.calibration.status.state == RotorCalibration::State::Search)
+        if (tick % 6U == 0U && item.encoder.calibration.status.state == RotorCalibration::State::Search)
+        {
             input.encoder_count = static_cast<uint16_t>(input.encoder_count + 5U);
+        }
         item.encoder.estimate.index_events = (tick >= 6000U ? 1U : 0U) + (tick >= 12000U ? 1U : 0U);
         input.now_ms = 52U + tick / 30U;
         out = item.currentTick(input);
@@ -291,9 +298,10 @@ void testCalibrationDirections()
         check(item.status.state == RotorCalibration::State::Align &&
                   item.status.direction == direction,
               "16 位回绕后应正确识别 AB 方向");
-        for (unsigned tick = 0; tick < 2500U && item.status.state == RotorCalibration::State::Align;
-             ++tick)
+        for (unsigned tick = 0; tick < 2500U && item.status.state == RotorCalibration::State::Align; ++tick)
+        {
             item.update(raw, 12U);
+        }
         check(item.status.state == RotorCalibration::State::Ready && item.phase(raw) == 0U &&
                   item.status.current_a <= .150001f,
               "对齐结果应正确且受轴电流限制");
@@ -301,7 +309,9 @@ void testCalibrationDirections()
     RotorCalibration idle;
     idle.start(0, 0);
     for (unsigned i = 0; i < 15000U; ++i)
+    {
         idle.update(0, 3);
+    }
     check(idle.status.state == RotorCalibration::State::Failed &&
               idle.status.error == RotorCalibration::NoResponse,
           "静止伪 Z 不能通过校准");
@@ -330,7 +340,9 @@ void testCurrentPlant(float target)
         sample.current_a[1] = (-alpha + std::sqrt(3.0) * beta) / 2;
         sample.current_a[2] = (-alpha - std::sqrt(3.0) * beta) / 2;
         if (tick % 6U == 0U)
+        {
             item.controlTick();
+        }
         out = item.currentTick(input);
         check(out.enable && item.runtime.error == 0U, "真实电角度电流环应持续运行");
         feeds += out.feed_guard;
@@ -342,8 +354,10 @@ void testCurrentPlant(float target)
             0U - (input.encoder_count & 4095U) * 3U * (UINT32_MAX / 4096U + 1U) - 0x40000000U;
         check(item.foc.phase_q32 == expected, "本拍控制相位必须来自当前原始计数和方向偏置");
         if (tick > 29000U)
+        {
             check(std::abs(item.foc.iq_a - target) < .005f && std::abs(item.foc.id_a) < .005f,
                   "低电感 RL 模型正反 Iq 目标都应收敛");
+        }
     }
     check(feeds == 1000U, "30 kHz 下每 30 拍续期一次硬件看门狗");
     item.disarm();

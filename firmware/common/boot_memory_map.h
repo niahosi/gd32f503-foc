@@ -61,8 +61,8 @@
 #if (FLASH_IMAGE_ADDR + FLASH_IMAGE_SIZE) != FLASH_LOOP_ADDR
 #error "升级暂存区与外环参数页不连续"
 #endif
-#if (FLASH_LOOP_ADDR + FLASH_LOOP_SIZE) != FLASH_RESERVED1_ADDR ||                                 \
-    (FLASH_RESERVED1_ADDR + FLASH_RESERVED1_SIZE) != FLASH_HAND_ADDR ||                            \
+#if (FLASH_LOOP_ADDR + FLASH_LOOP_SIZE) != FLASH_RESERVED1_ADDR ||                                                     \
+    (FLASH_RESERVED1_ADDR + FLASH_RESERVED1_SIZE) != FLASH_HAND_ADDR ||                                                \
     (FLASH_HAND_ADDR + FLASH_HAND_SIZE) != FLASH_RESERVED2_ADDR
 #error "外环参数、预留页 1、左右手和预留页 2 不连续"
 #endif
@@ -70,19 +70,17 @@
 #error "Flash 分区未覆盖完整 Flash 空间"
 #endif
 
-#if FLASH_IMAGE_CRC_ADDR != (FLASH_IMAGE_ADDR + FLASH_IMAGE_MAX_SIZE) ||                           \
-    FLASH_IMAGE_LEN_ADDR != (FLASH_IMAGE_CRC_ADDR + 8UL) ||                                        \
-    (FLASH_IMAGE_LEN_ADDR + 8UL) != FLASH_LOOP_ADDR
+#if FLASH_IMAGE_CRC_ADDR != (FLASH_IMAGE_ADDR + FLASH_IMAGE_MAX_SIZE) ||                                               \
+    FLASH_IMAGE_LEN_ADDR != (FLASH_IMAGE_CRC_ADDR + 8UL) || (FLASH_IMAGE_LEN_ADDR + 8UL) != FLASH_LOOP_ADDR
 #error "升级元数据必须占用暂存区末尾两个 Flash 双字"
 #endif
 #if FLASH_IMAGE_MAX_SIZE > FLASH_APP_SIZE
 #error "升级镜像最大载荷不能超过 App 分区"
 #endif
 
-#if (FLASH_BOOT_SIZE % FLASH_PAGE_BYTES) != 0UL || (FLASH_APP_SIZE % FLASH_PAGE_BYTES) != 0UL ||   \
-    (FLASH_IMAGE_SIZE % FLASH_PAGE_BYTES) != 0UL || (FLASH_LOOP_SIZE % FLASH_PAGE_BYTES) != 0UL || \
-    (FLASH_RESERVED1_SIZE % FLASH_PAGE_BYTES) != 0UL ||                                            \
-    (FLASH_HAND_SIZE % FLASH_PAGE_BYTES) != 0UL ||                                                 \
+#if (FLASH_BOOT_SIZE % FLASH_PAGE_BYTES) != 0UL || (FLASH_APP_SIZE % FLASH_PAGE_BYTES) != 0UL ||                       \
+    (FLASH_IMAGE_SIZE % FLASH_PAGE_BYTES) != 0UL || (FLASH_LOOP_SIZE % FLASH_PAGE_BYTES) != 0UL ||                     \
+    (FLASH_RESERVED1_SIZE % FLASH_PAGE_BYTES) != 0UL || (FLASH_HAND_SIZE % FLASH_PAGE_BYTES) != 0UL ||                 \
     (FLASH_RESERVED2_SIZE % FLASH_PAGE_BYTES) != 0UL
 #error "Flash 分区大小必须按擦除页对齐"
 #endif

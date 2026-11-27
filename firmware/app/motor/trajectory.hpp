@@ -53,8 +53,6 @@ public:
     State state{};
 
 private:
-    static float clamp(float value, float minimum, float maximum);
-    static float sign(float value);
     bool plan(float pos_tgt_rad, float vel_lim_rad_s);
     Reference evaluate(float time_s) const;
 

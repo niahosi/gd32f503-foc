@@ -1,4 +1,3 @@
-#include "serial_port.h"
 #include "board.h"
 #include "serial_transport.hpp"
 #include "serial_config.hpp"
@@ -43,13 +42,17 @@ void irq(unsigned n)
             p.head = next;
         }
         else
+        {
             ++serial_debug[n].rx_overflow;
+        }
         ++serial_debug[n].rx_bytes;
     }
     if ((USART_CTL0(uart) & USART_CTL0_TBEIE) && (flags & USART_STAT0_TBE))
     {
         if (p.sent < p.length)
+        {
             USART_DATA(uart) = p.tx[p.sent++];
+        }
         else
         {
             usart_interrupt_disable(uart, USART_INT_TBE);
@@ -99,10 +102,14 @@ extern "C" void serial_port_init()
 extern "C" bool serial_port_read(unsigned n, uint8_t *byte)
 {
     if (!serial_config::receiveEnabled(n))
+    {
         return false;
+    }
     auto &p = ports[n];
     if (p.tail == p.head)
+    {
         return false;
+    }
     *byte = p.rx[p.tail];
     __DMB();
     p.tail = (p.tail + 1U) & 1023U;

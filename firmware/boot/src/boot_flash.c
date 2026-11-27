@@ -16,16 +16,6 @@ typedef struct
 
 static boot_flash_writer_t writer __attribute__((aligned(8)));
 
-/* F503 擦写通过共用接口完成，每个操作均检查实际返回值和地址边界。 */
-static bool erase_range(uint32_t address, uint32_t length)
-{
-    return flash_storage_erase(address, length);
-}
-static bool program_doubleword(uint32_t address, const uint8_t bytes[8])
-{
-    return flash_storage_program(address, bytes, 8U);
-}
-
 static bool flush_pending(void)
 {
     if (writer.pending_length == 0U)
@@ -33,18 +23,12 @@ static bool flush_pending(void)
         return true;
     }
     memset(writer.pending + writer.pending_length, 0xFF, sizeof(writer.pending) - writer.pending_length);
-    if (!program_doubleword(FLASH_IMAGE_ADDR + writer.write_offset - writer.pending_length, writer.pending))
+    if (!flash_storage_program(FLASH_IMAGE_ADDR + writer.write_offset - writer.pending_length, writer.pending, 8U))
     {
         return false;
     }
     writer.pending_length = 0U;
     return true;
-}
-
-bool boot_flash_erase_image(void)
-{
-    memset(&writer, 0, sizeof(writer));
-    return erase_range(FLASH_IMAGE_ADDR, FLASH_IMAGE_SIZE);
 }
 
 bool boot_flash_begin_image(uint32_t image_size)
@@ -53,7 +37,8 @@ bool boot_flash_begin_image(uint32_t image_size)
     {
         return false;
     }
-    if (!boot_flash_erase_image())
+    memset(&writer, 0, sizeof(writer));
+    if (!flash_storage_erase(FLASH_IMAGE_ADDR, FLASH_IMAGE_SIZE))
     {
         return false;
     }
@@ -102,8 +87,8 @@ bool boot_flash_finish_image(uint32_t expected_crc)
     memcpy(crc_metadata, &expected_crc, sizeof(expected_crc));
     memcpy(length_metadata, &writer.configured_size, sizeof(writer.configured_size));
     /* 对方 Boot 的长度位于 CRC 后 8 字节，保留中间 4 字节作为兼容空洞。 */
-    return program_doubleword(FLASH_IMAGE_CRC_ADDR, crc_metadata) &&
-           program_doubleword(FLASH_IMAGE_LEN_ADDR, length_metadata);
+    return flash_storage_program(FLASH_IMAGE_CRC_ADDR, crc_metadata, 8U) &&
+           flash_storage_program(FLASH_IMAGE_LEN_ADDR, length_metadata, 8U);
 }
 
 bool boot_flash_image_valid(void)
@@ -126,14 +111,16 @@ bool boot_flash_application_valid(void)
 
 bool boot_flash_install_image(void)
 {
-    if (!boot_flash_image_valid() || !erase_range(FLASH_APP_ADDR, FLASH_APP_SIZE))
+    if (!boot_flash_image_valid() || !flash_storage_erase(FLASH_APP_ADDR, FLASH_APP_SIZE))
     {
         return false;
     }
     const uint32_t length = *(const uint32_t *)FLASH_IMAGE_LEN_ADDR;
     const uint32_t programmed_length = (length + 7U) & ~7U;
     if (!flash_storage_program(FLASH_APP_ADDR, (const void *)FLASH_IMAGE_ADDR, programmed_length))
+    {
         return false;
+    }
     return memcmp((const void *)FLASH_APP_ADDR, (const void *)FLASH_IMAGE_ADDR, length) == 0 &&
            boot_flash_application_valid();
 }
@@ -143,7 +130,7 @@ bool boot_flash_discard_image(void)
     static const uint8_t invalid_metadata[8] = {0U};
 
     /* 安装完成后清零长度；不能只清 CRC，因为合法镜像的 CRC 也可能为零。 */
-    if (!program_doubleword(FLASH_IMAGE_LEN_ADDR, invalid_metadata))
+    if (!flash_storage_program(FLASH_IMAGE_LEN_ADDR, invalid_metadata, 8U))
     {
         return false;
     }

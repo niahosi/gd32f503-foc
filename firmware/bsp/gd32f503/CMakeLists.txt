@@ -11,10 +11,7 @@ add_library(gd32f503_platform OBJECT
     serial_port.cpp
     identity.c
     flash_storage.c
-    encoder_irq.c
-    fault_irq.c
-    runtime.c
-    system_startup.c
+    startup_hooks.c
     "${GENERATED_ROOT}/src/gd32f50x_init.c"
     "${GENERATED_ROOT}/src/gd32f50x_it.c"
     "${GENERATED_ROOT}/startup/startup_gd32f50x.S"

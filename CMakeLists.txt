@@ -39,14 +39,12 @@ add_executable(${PROJECT_NAME}
     firmware/app/motor/encoder.cpp
     firmware/app/motor/current_sense.cpp
     firmware/app/motor/foc.cpp
-    firmware/app/motor/rotor_calibration.cpp
     firmware/app/motor/axis.cpp
     firmware/app/motor/controller.cpp
     firmware/app/motor/trapezoid_trajectory.cpp
     firmware/app/comm/legacy_protocol.cpp
     firmware/app/comm/uart.cpp
     firmware/app/debug/debug_link.cpp
-    firmware/app/debug/rtt_debug.cpp
     third_party/SEGGER_RTT/SEGGER_RTT.c
 )
 # 30 kHz 路径在 Debug 中也优化，保留调试信息；避免软件浮点辅助与状态机挤占采样窗口。
@@ -55,7 +53,7 @@ set_source_files_properties(
     firmware/app/main/app.cpp
     firmware/app/motor/current_sense.cpp
     firmware/app/motor/foc.cpp
-    firmware/app/motor/rotor_calibration.cpp
+    firmware/app/motor/encoder.cpp
     firmware/app/motor/axis.cpp
     firmware/app/motor/controller.cpp
     firmware/app/motor/trapezoid_trajectory.cpp

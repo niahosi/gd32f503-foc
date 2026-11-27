@@ -31,15 +31,6 @@ bool encodeGain(float gain, float scale, uint16_t& value)
     value = static_cast<uint16_t>(scaled);
     return true;
 }
-
-/* 内部约定：页首地址已分配，数据长度为 8 的倍数且不超过一页。
- * 两个保存入口均由主循环在停机后调用，擦写时允许中断运行。
- */
-bool writePage(uint32_t address, const void *data, uint32_t size)
-{
-    return flash_storage_erase(address,FLASH_PAGE_BYTES) &&
-           flash_storage_program(address,data,size);
-}
 } // namespace
 
 /* 左右手保存；读取和 ID 映射位于 C/C++ 共用头文件中。 */
@@ -104,5 +95,6 @@ bool loop_cfg::write(const Controller::Config& cfg, uint8_t first, uint8_t count
     {
         return true;
     }
-    return writePage(FLASH_LOOP_ADDR, &record, sizeof(record));
+    return flash_storage_erase(FLASH_LOOP_ADDR, FLASH_PAGE_BYTES) &&
+           flash_storage_program(FLASH_LOOP_ADDR, &record, sizeof(record));
 }

@@ -30,7 +30,9 @@ __attribute__((naked, noreturn)) static void jump(uint32_t stack __attribute__((
 static void run_application(void)
 {
     if (!boot_flash_application_valid())
+    {
         return;
+    }
     const uint32_t stack = *(const uint32_t *)FLASH_APP_ADDR;
     const uint32_t reset = *(const uint32_t *)(FLASH_APP_ADDR + 4U);
     __disable_irq();
@@ -57,13 +59,21 @@ static bool send_response(const uint8_t *response)
     for (unsigned i = 0; i < BOOT_AAC_FRAME_SIZE; ++i)
     {
         while (usart_flag_get(USART2, USART_FLAG_TBE) == RESET)
+        {
             if (uptime - start > 20U)
+            {
                 goto failed;
+            }
+        }
         usart_data_transmit(USART2, response[i]);
     }
     while (usart_flag_get(USART2, USART_FLAG_TC) == RESET)
+    {
         if (uptime - start > 20U)
+        {
             goto failed;
+        }
+    }
     gpio_output_options_set(GPIOB, GPIO_OTYPE_OD, GPIO_OSPEED_LEVEL3, GPIO_PIN_10);
     return true;
 failed:
@@ -84,10 +94,14 @@ int main(void)
         if (boot_flash_image_valid())
         {
             if (boot_flash_install_image() && boot_flash_discard_image())
+            {
                 run_application();
+            }
         }
         else
+        {
             run_application();
+        }
     }
     nvic_priority_group_set(NVIC_PRIGROUP_PRE4_SUB0);
     msd_clock_init();
@@ -106,20 +120,30 @@ int main(void)
             continue;
         }
         if (!(flags & USART_STAT0_RBNE))
+        {
             continue;
+        }
         if (!boot_protocol_push_byte((uint8_t)usart_data_receive(USART2), frame))
+        {
             continue;
+        }
         const boot_protocol_result_t result = boot_protocol_process(frame, response);
         if (result == BOOT_PROTOCOL_NO_RESPONSE)
+        {
             continue;
+        }
         bool installed = false;
         if (result == BOOT_PROTOCOL_INSTALL_AND_RUN)
         {
             installed = boot_flash_install_image() && boot_flash_discard_image();
             if (!installed)
+            {
                 boot_protocol_set_response_value(response, 8U);
+            }
         }
         if (send_response(response) && installed)
+        {
             NVIC_SystemReset();
+        }
     }
 }

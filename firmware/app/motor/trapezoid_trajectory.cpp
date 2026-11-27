@@ -1,5 +1,7 @@
 #include "trajectory.hpp"
 
+#include <algorithm>
+
 void TrapezoidTrajectory::initialize(const Config& config)
 {
     cfg = config;
@@ -44,7 +46,7 @@ bool TrapezoidTrajectory::update(float pos_tgt_rad, float vel_lim_rad_s, Referen
         }
     }
 
-    state.elapsed_s = clamp(state.elapsed_s + cfg.dt_s, 0.0f, state.duration_s);
+    state.elapsed_s = std::clamp(state.elapsed_s + cfg.dt_s, 0.0f, state.duration_s);
     ref = evaluate(state.elapsed_s);
     state.pos_ref_rad = ref.pos_ref_rad;
     state.vel_ref_rad_s = ref.vel_ref_rad_s;
@@ -54,24 +56,6 @@ bool TrapezoidTrajectory::update(float pos_tgt_rad, float vel_lim_rad_s, Referen
 }
 
 /* 内部规划与三段轨迹计算。 */
-float TrapezoidTrajectory::clamp(float value, float minimum, float maximum)
-{
-    if (value < minimum)
-    {
-        return minimum;
-    }
-    if (value > maximum)
-    {
-        return maximum;
-    }
-    return value;
-}
-
-float TrapezoidTrajectory::sign(float value)
-{
-    return __builtin_signbit(value) ? -1.0f : 1.0f;
-}
-
 bool TrapezoidTrajectory::plan(float pos_tgt_rad, float vel_lim_rad_s)
 {
     if (vel_lim_rad_s <= 0.0f || !__builtin_isfinite(pos_tgt_rad) ||
@@ -83,8 +67,8 @@ bool TrapezoidTrajectory::plan(float pos_tgt_rad, float vel_lim_rad_s)
     const float displacement_rad = pos_tgt_rad - state.pos_ref_rad;
     const float initial_vel_rad_s = state.vel_ref_rad_s;
     const float stop_dist_rad = initial_vel_rad_s * initial_vel_rad_s / (2.0f * cfg.dec_lim_rad_s2);
-    const float stop_displacement_rad = sign(initial_vel_rad_s) * stop_dist_rad;
-    const float direction = sign(displacement_rad - stop_displacement_rad);
+    const float stop_displacement_rad = __builtin_copysignf(1.0f, initial_vel_rad_s) * stop_dist_rad;
+    const float direction = __builtin_copysignf(1.0f, displacement_rad - stop_displacement_rad);
 
     float accel_rad_s2 = direction * cfg.acc_lim_rad_s2;
     const float decel_rad_s2 = -direction * cfg.dec_lim_rad_s2;
@@ -148,7 +132,7 @@ bool TrapezoidTrajectory::plan(float pos_tgt_rad, float vel_lim_rad_s)
 
 TrapezoidTrajectory::Reference TrapezoidTrajectory::evaluate(float time_s) const
 {
-    const float t = clamp(time_s, 0.0f, state.duration_s);
+    const float t = std::clamp(time_s, 0.0f, state.duration_s);
     if (t < accel_time_s_)
     {
         return {

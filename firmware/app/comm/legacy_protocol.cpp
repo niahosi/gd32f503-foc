@@ -102,7 +102,9 @@ LegacyProtocol::process(const uint8_t *buffer, uint16_t length, uint8_t response
             readU16(&buffer[5]) == Register::Hand && readU16(&buffer[7]) <= 1U)
         {
             if (writeRegisters(Register::Hand, &buffer[4], payload_length, response) != 0U)
+            {
                 uart_debug.result = UartDebug::Result::HandBroadcast;
+            }
         }
         return 0U;
     }
@@ -111,11 +113,14 @@ LegacyProtocol::process(const uint8_t *buffer, uint16_t length, uint8_t response
     registers_.curr_meas_ma = toI16(__builtin_fabsf(axis_.foc.iq_a) * 1000.0f);
     /* 实时故障每次查询都重算，避免同一快照内写零掩盖仍存在的故障。 */
     uint16_t faults = 0U;
-    if (axis_.runtime.oc_recovering || (axis_.runtime.error&Axis::Overcurrent)!=0U)
+    if (axis_.runtime.oc_recovering || (axis_.runtime.error & Axis::Overcurrent) != 0U)
+    {
         faults |= fault_over_current;
-    if (axis_.encoder.calibration.status.error!=0U ||
-        (axis_.runtime.error&Axis::EncoderFault)!=0U)
+    }
+    if (axis_.encoder.calibration.status.error != 0U || (axis_.runtime.error & Axis::EncoderFault) != 0U)
+    {
         faults |= fault_encoder;
+    }
     registers_.fault_code = (registers_.fault_code & ~live_fault_mask) | faults;
 
     /* 4. CMD 决定做什么；读写命令中的 ADDR 决定操作哪个参数。 */
@@ -213,7 +218,10 @@ uint16_t LegacyProtocol::writeRegisters(uint16_t reg_addr,
                                         uint8_t response[response_size])
 {
     /* process() 已保证 data 从 CMD 开始且长度至少为 3。 */
-    if ((data_len-3U)%2U!=0U) return 0U;
+    if ((data_len - 3U) % 2U != 0U)
+    {
+        return 0U;
+    }
     const uint8_t reg_count = static_cast<uint8_t>((data_len - 3U) / 2U);
     if (reg_count == 0U)
     {

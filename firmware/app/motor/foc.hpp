@@ -1,4 +1,5 @@
 #pragma once
+#include "motor_config.hpp"
 #include <stdint.h>
 
 struct PwmDuty
@@ -22,11 +23,11 @@ public:
     float id_a{}, iq_a{}, ud_mod{}, uq_mod{};
     uint32_t phase_q32{};
     float angle_rad{};                    ///< 本拍控制电角度。
-    float ud_v{}, uq_v{};                 ///< 电流环最终输出的物理 d/q 电压。
+    float ud_v{}, uq_v{};                 ///< 最终输出的物理 d/q 电压。
     float id_integral_{}, iq_integral_{}; ///< PI 积分观测值，运行中只读。
     bool limited{};
-    float maximum_duty{1.0f}; ///< 应用按采样窗口提供允许的最大占空比。
-    float voltage_limit_v{};  ///< 当前窗口和母线允许的电压矢量上限。
+    float maximum_duty{1.0f}; ///< 当前模式允许的最大占空比。
+    float voltage_limit_v{};  ///< 当前调制度和母线允许的电压矢量上限。
     void reset(float angle_rad);
     void setAngle(float angle_rad);
     /** @brief 从 Q0.32 相位计算正余弦，固定阶数多项式，不调用实时库三角函数。 */

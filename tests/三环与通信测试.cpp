@@ -24,7 +24,9 @@ std::vector<uint8_t> frame(uint8_t cmd, std::vector<uint8_t> data = {}, uint8_t 
     result.insert(result.end(), data.begin(), data.end());
     uint8_t sum = 0;
     for (unsigned i = 2; i < result.size(); ++i)
+    {
         sum += result[i];
+    }
     result.push_back(sum);
     return result;
 }
@@ -88,7 +90,9 @@ void testProtocol()
     check(dev_cfg_write_identity(0, 1), "恢复默认身份后继续协议测试");
     const uint8_t right[8] = {0, 15, 7, 0, 3, 19, 11, 0};
     for (unsigned i = 0; i < 8; ++i)
+    {
         check(dev_cfg_id(i, 0) == right[i], "右手全部地址组合应匹配 G491");
+    }
     check(send(frame(0x32, {0x1A, 0, 1, 0})) == 20 && dev_cfg_read() == 1,
           "左右手参数应保存，重启后用于新 ID");
     check(send(frame(0x31, {0x16, 0, 35})) == 0, "超长读取应拒绝");
@@ -149,13 +153,14 @@ void testHandBroadcast()
         bad.back() ^= 1;
         check(send(bad) == 0 && dev_cfg_read() == 0 && axis.command.mode == Axis::State::Position,
               "损坏广播不能写 Flash 或停止运动");
-        for (const auto& request :
-             {frame(0x30, {}, 0xFF), frame(0x31, {0x1A, 0, 1}, 0xFF),
-              frame(0x32, {0x29, 0, 5, 0}, 0xFF), frame(0x32, {0x1A, 0, 2, 0}, 0xFF),
-              frame(0x32, {0x1A, 0, 1, 0, 1, 0}, 0xFF)})
+        for (const auto &request :
+             {frame(0x30, {}, 0xFF), frame(0x31, {0x1A, 0, 1}, 0xFF), frame(0x32, {0x29, 0, 5, 0}, 0xFF),
+              frame(0x32, {0x1A, 0, 2, 0}, 0xFF), frame(0x32, {0x1A, 0, 1, 0, 1, 0}, 0xFF)})
+        {
             check(send(request) == 0 && dev_cfg_read() == 0 &&
                       axis.command.mode == Axis::State::Position,
                   "广播查询、位置、非法手别及混合写入都必须无动作无应答");
+        }
         check(send(frame(0x32, {0x1A, 0, 1, 0}, 0xFF)) == 0 &&
                   uart_debug.result == UartDebug::Result::HandBroadcast &&
                   axis.command.mode == Axis::State::Off,
@@ -176,24 +181,38 @@ void testFrames()
     auto in = frame(0x30);
     unsigned frames = 0;
     for (auto byte : in)
+    {
         if (decoder.push(byte, 0))
+        {
             ++frames;
+        }
+    }
     for (auto byte : in)
+    {
         if (decoder.push(byte, 1))
+        {
             ++frames;
+        }
+    }
     check(frames == 2 && decoder.expected == 6, "分包粘包应逐帧提取");
     decoder.push(0x55, 2);
     decoder.push(0xAA, 2);
     decoder.push(70, 2);
     for (auto byte : in)
+    {
         if (decoder.push(byte, 20))
+        {
             ++frames;
+        }
+    }
     check(frames == 3, "残帧超时后应能接收新帧");
     decoder.reset();
     const uint8_t boot[14] = {0x1A, 0x7E, 14, 1, 3, 0x80, 0, 1, 0xFE, 0xAA, 0x55, 0, 14, 13};
     unsigned done = 0;
     for (auto byte : boot)
+    {
         done += decoder.push(byte, 21);
+    }
     check(done == 1 && decoder.expected == 14, "升级透传帧应使用固定 14 字节组帧");
 }
 void markReady()
@@ -261,11 +280,15 @@ void testOuterPlant(Axis::State mode)
         axis.foc.iq_a = iq;
     }
     if (mode == Axis::State::Velocity)
+    {
         check(std::abs(velocity - 10) < .05, "速度 PI 应收敛到给定值");
+    }
     else
+    {
         check(std::abs(position - 5) < .8 &&
                   axis.pos_hold.phase == Axis::PositionHold::Phase::Holding,
               "位置三环应进入按实际减速比计算的到位保持窗口");
+    }
 }
 } // namespace
 int main()

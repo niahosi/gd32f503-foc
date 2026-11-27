@@ -1,4 +1,5 @@
 #include "board.h"
+#include "app.h"
 #include "motor_config.hpp"
 #include <cmath>
 
@@ -26,23 +27,6 @@ void init()
     timer_disable(TIMER0);
 }
 
-void setRunLed(bool on)
-{
-    /* LED 经电阻连接 3.3 V，低电平点亮。 */
-    gpio_bit_write(RUNLED_B8_GPIO_PORT, RUNLED_B8_PIN, on ? RESET : SET);
-}
-
-bool driverFault()
-{
-    /* nSLEEP 保持低时该值仅反映引脚电平，不代表运行中的故障诊断。 */
-    return gpio_input_bit_get(FAULT_N_B15_GPIO_PORT, FAULT_N_B15_PIN) == RESET;
-}
-
-uint16_t encoderCount()
-{
-    return static_cast<uint16_t>(timer_counter_read(TIMER2));
-}
-
 void startEncoderObservation(uint32_t update_hz)
 {
     /* 调试暂停时停止编码器计数和观测时基，避免恢复后按一个周期处理长时间位移。 */
@@ -54,11 +38,8 @@ void startEncoderObservation(uint32_t update_hz)
     timer_parameter_struct parameter;
     timer_struct_para_init(&parameter);
 
-    /* 当前 GDC 配置 APB1=63 MHz，TIMER3 使用 126 MHz；先分到 1 MHz 再产生 5 kHz。 */
-    const uint32_t apb1_clock = rcu_clock_freq_get(CK_APB1);
-    const uint32_t ahb_clock = rcu_clock_freq_get(CK_AHB);
-    const uint32_t timer_clock = apb1_clock == ahb_clock ? apb1_clock : 2U * apb1_clock;
-    parameter.prescaler = timer_clock / 1000000U - 1U;
+    /* APB1 定时器时钟为 126 MHz，TIMER3 经 126 分频得到 1 MHz。 */
+    parameter.prescaler = 125U;
     parameter.period = 1000000U / update_hz - 1U;
     timer_init(TIMER3, &parameter);
     timer_interrupt_flag_clear(TIMER3, TIMER_INT_FLAG_UP);
@@ -77,7 +58,7 @@ bool startSynchronizedSampling()
     const uint32_t apb2_clock = rcu_clock_freq_get(CK_APB2);
     const uint32_t ahb_clock = rcu_clock_freq_get(CK_AHB);
     const uint32_t timer_clock = apb2_clock == ahb_clock ? apb2_clock : 2U * apb2_clock;
-    if (timer_clock != pwm_config::timer_clock_hz ||
+    if (timer_clock != pwm_config::timer_clock_hz || rcu_clock_freq_get(CK_APB1) != 63000000U ||
         TIMER_CAR(TIMER0) != pwm_config::period_ticks || TIMER_PSC(TIMER0) != 0U ||
         (TIMER_CTL0(TIMER0) & TIMER_CTL0_CAM) != TIMER_COUNTER_CENTER_BOTH)
     {
@@ -117,8 +98,8 @@ bool startSynchronizedSampling()
     timer_deinit(TIMER4);
     timer_parameter_struct guard;
     timer_struct_para_init(&guard);
-    const uint32_t pclk1 = rcu_clock_freq_get(CK_APB1);
-    guard.prescaler = (pclk1 == ahb_clock ? pclk1 : 2U * pclk1) / 10000U - 1U;
+    /* APB1 定时器时钟为 126 MHz，TIMER4 经 12600 分频得到 10 kHz。 */
+    guard.prescaler = 12599U;
     guard.period = 11U;
     timer_init(TIMER4, &guard);
     timer_single_pulse_mode_config(TIMER4, TIMER_SP_MODE_SINGLE);
@@ -141,24 +122,43 @@ bool startSynchronizedSampling()
     timer_break_external_source_config(TIMER0, TIMER_BRKIN0, ENABLE);
     timer_break_external_polarity_config(TIMER0, TIMER_BRKIN0, TIMER_BRKIN_POLARITY_LOW);
 
-    /* F503 每条序列只有一个数据寄存器；三相必须分别锁存，不能连读 IDATA 三次。 */
-    adc_disable(ADC0);
-    /* A/B 优先采样用于闭环，末位 C 只保留观测；板级覆盖生成配置。 */
-    adc_inserted_channel_config(ADC0, 0U, ADC_CHANNEL_0, ADC_SAMPLETIME_55POINT5);
-    adc_inserted_channel_config(ADC0, 1U, ADC_CHANNEL_4, ADC_SAMPLETIME_55POINT5);
-    adc_inserted_channel_config(ADC0, 2U, ADC_CHANNEL_5, ADC_SAMPLETIME_55POINT5);
+    /* 先复位两路并在独立模式配置，随后启用注入并行。 */
+    rcu_periph_clock_enable(RCU_ADC1);
+    adc_deinit(ADC0);
+    adc_deinit(ADC1);
+
+    adc_special_function_config(ADC1, ADC_SCAN_MODE, ENABLE);
+    adc_data_alignment_config(ADC1, ADC_DATAALIGN_RIGHT);
+    adc_resolution_config(ADC1, ADC_RESOLUTION_12B);
+    adc_external_trigger_config(ADC1, ADC_INSERTED_CHANNEL, EXTERNAL_TRIGGER_DISABLE);
+    adc_external_trigger_config(ADC1, ADC_ROUTINE_CHANNEL, EXTERNAL_TRIGGER_DISABLE);
+    adc_channel_length_config(ADC1, ADC_INSERTED_CHANNEL, 2U);
+    adc_inserted_channel_config(ADC1, 0U, ADC_CHANNEL_4, ADC_SAMPLETIME_28POINT5);
+    /* 第二拍重采 B 以匹配 ADC0 的序列长度和采样时长，闭环读取首拍锁存值。 */
+    adc_inserted_channel_config(ADC1, 1U, ADC_CHANNEL_4, ADC_SAMPLETIME_28POINT5);
+    adc_latch_data_source_config(ADC1, ADC_LATCH_DATA_0, ADC_INSERTED_CHANNEL, 0U);
+
+    adc_special_function_config(ADC0, ADC_SCAN_MODE, ENABLE);
+    adc_data_alignment_config(ADC0, ADC_DATAALIGN_RIGHT);
+    adc_resolution_config(ADC0, ADC_RESOLUTION_12B);
+    adc_channel_length_config(ADC0, ADC_INSERTED_CHANNEL, 2U);
+    adc_inserted_channel_config(ADC0, 0U, ADC_CHANNEL_0, ADC_SAMPLETIME_28POINT5);
+    adc_inserted_channel_config(ADC0, 1U, ADC_CHANNEL_5, ADC_SAMPLETIME_28POINT5);
     adc_latch_data_source_config(ADC0, ADC_LATCH_DATA_0, ADC_INSERTED_CHANNEL, 0U);
     adc_latch_data_source_config(ADC0, ADC_LATCH_DATA_1, ADC_INSERTED_CHANNEL, 1U);
-    adc_latch_data_source_config(ADC0, ADC_LATCH_DATA_2, ADC_INSERTED_CHANNEL, 2U);
+    /* 母线沿用 5 kHz 软件触发及原有采样时间，由 ADC0 常规序列独立完成。 */
+    adc_channel_length_config(ADC0, ADC_ROUTINE_CHANNEL, 1U);
+    adc_routine_channel_config(ADC0, 0U, ADC_CHANNEL_9, ADC_SAMPLETIME_239POINT5);
     adc_latch_data_source_config(ADC0, ADC_LATCH_DATA_3, ADC_ROUTINE_CHANNEL, 0U);
-    adc_special_function_config(ADC0, ADC_CONTINUOUS_MODE, DISABLE);
-    adc_special_function_config(ADC0, ADC_INSERTED_CHANNEL_AUTO, DISABLE);
     adc_external_trigger_config(ADC0, ADC_INSERTED_CHANNEL, EXTERNAL_TRIGGER_RISING);
     adc_external_trigger_config(ADC0, ADC_ROUTINE_CHANNEL, EXTERNAL_TRIGGER_DISABLE);
-    adc_flag_clear(ADC0, ADC_FLAG_EORC | ADC_FLAG_EOIC | ADC_FLAG_STRC | ADC_FLAG_STIC);
+    /* 手册 21.5 要求同步模式置位主 ADC 的 RDMA，即使结果由 CPU 读取。 */
+    adc_dma_mode_enable(ADC0, ADC_ROUTINE_CHANNEL);
+    adc_sync_mode_config(ADC_DAUL_INSERTED_PARALLEL);
     NVIC_ClearPendingIRQ(ADC0_1_IRQn);
     adc_interrupt_enable(ADC0, ADC_INT_EOIC);
     adc_interrupt_enable(ADC0, ADC_INT_EORC);
+    adc_enable(ADC1);
     adc_enable(ADC0);
     /* 数据表要求启动等待至少 1 μs；252 MHz 下 1024 个 NOP 已超过 4 μs。 */
     for (uint32_t delay = 0; delay < 1024U; ++delay)
@@ -168,27 +168,6 @@ bool startSynchronizedSampling()
     requestVbusSample();
     timer_enable(TIMER0);
     return true;
-}
-
-void requestVbusSample()
-{
-    /* 独立常规序列可被高优先级的三相插入序列打断；不在中断中等待完成。 */
-    adc_software_trigger_enable(ADC0, ADC_ROUTINE_CHANNEL);
-}
-
-bool outputsDisabled()
-{
-    return (TIMER_CCHP0(TIMER0) & TIMER_CCHP0_POEN) == 0U &&
-           gpio_output_bit_get(PWM_EN_E0_GPIO_PORT, PWM_EN_E0_PIN) == RESET &&
-           gpio_output_bit_get(SLEEP_EN_B14_GPIO_PORT, SLEEP_EN_B14_PIN) == RESET;
-}
-
-AdcSample readAdcSample()
-{
-    return {{adc_latch_data_read(ADC0, ADC_LATCH_DATA_0),
-             adc_latch_data_read(ADC0, ADC_LATCH_DATA_1),
-             adc_latch_data_read(ADC0, ADC_LATCH_DATA_2)},
-            adc_latch_data_read(ADC0, ADC_LATCH_DATA_3)};
 }
 
 void stopPower()
@@ -223,38 +202,37 @@ bool commitPwm(const PwmDuty& duty, uint32_t offset_ticks, uint32_t& error)
         }
         compare[phase] = static_cast<uint32_t>(duty.phase[phase] * pwm_config::period_ticks);
         if (compare[phase] > maximum)
+        {
             maximum = compare[phase];
+        }
     }
     const auto window = pwm_config::samplingWindow(maximum, offset_ticks);
-    if (window.valid)
-    {
-        /* 转换与窗口计算在前；最终检查紧贴寄存器写入，避免检查后被中断拖过更新点。 */
-        const uint32_t interrupt_mask = __get_PRIMASK();
-        __disable_irq();
-        const bool down = (TIMER_CTL0(TIMER0) & TIMER_CTL0_DIR) != 0U;
-        const uint32_t counter = TIMER_CNT(TIMER0);
-        if ((TIMER_CCHP0(TIMER0) & TIMER_CCHP0_POEN) != 0U &&
-            pwm_config::ticksToBottom(counter, down) < pwm_config::commit_guard_ticks)
-        {
-            __set_PRIMASK(interrupt_mask);
-            error = 3U;
-            return false;
-        }
-        /* 直接成组写影子寄存器；保持底部更新和三相、触发点同步生效。 */
-        TIMER_CTL0(TIMER0) |= TIMER_CTL0_UPDIS;
-        TIMER_CH0CV(TIMER0) = compare[0];
-        TIMER_CH1CV(TIMER0) = compare[1];
-        TIMER_CH2CV(TIMER0) = compare[2];
-        TIMER_CH3CV(TIMER0) = window.trigger_ticks;
-        TIMER_CTL0(TIMER0) &= ~TIMER_CTL0_UPDIS;
-        __DSB();
-        __set_PRIMASK(interrupt_mask);
-    }
     if (!window.valid)
     {
         error = 2U;
         return false;
     }
+    /* 转换与窗口计算在前；最终检查紧贴寄存器写入，避免检查后被中断拖过更新点。 */
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    const bool down = (TIMER_CTL0(TIMER0) & TIMER_CTL0_DIR) != 0U;
+    const uint32_t counter = TIMER_CNT(TIMER0);
+    if ((TIMER_CCHP0(TIMER0) & TIMER_CCHP0_POEN) != 0U &&
+        pwm_config::ticksToBottom(counter, down) < pwm_config::commit_guard_ticks)
+    {
+        __set_PRIMASK(interrupt_mask);
+        error = 3U;
+        return false;
+    }
+    /* 直接成组写影子寄存器；保持底部更新和三相、触发点同步生效。 */
+    TIMER_CTL0(TIMER0) |= TIMER_CTL0_UPDIS;
+    TIMER_CH0CV(TIMER0) = compare[0];
+    TIMER_CH1CV(TIMER0) = compare[1];
+    TIMER_CH2CV(TIMER0) = compare[2];
+    TIMER_CH3CV(TIMER0) = window.trigger_ticks;
+    TIMER_CTL0(TIMER0) &= ~TIMER_CTL0_UPDIS;
+    __DSB();
+    __set_PRIMASK(interrupt_mask);
     return true;
 }
 
@@ -262,7 +240,9 @@ bool wakeDriver(uint32_t offset_ticks, uint32_t& error)
 {
     stopPower();
     if (!commitPwm({{0.5f, 0.5f, 0.5f}}, offset_ticks, error))
+    {
         return false;
+    }
     gpio_bit_set(SLEEP_EN_B14_GPIO_PORT, SLEEP_EN_B14_PIN);
     return true;
 }
@@ -282,7 +262,9 @@ bool enablePower(uint32_t duration_ms)
 {
     if (duration_ms == 0U || duration_ms > 500U || driverFault() ||
         gpio_output_bit_get(SLEEP_EN_B14_GPIO_PORT, SLEEP_EN_B14_PIN) == RESET)
+    {
         return false;
+    }
     startGuard(duration_ms);
     enablePhaseGates();
     timer_primary_output_config(TIMER0, ENABLE);
@@ -295,7 +277,9 @@ bool feedPowerGuard()
     /* 只允许健康运行时清计数；不清刹车标志、不重启已停定时器、不重开 POEN。 */
     if (!powerActive() || (TIMER_CTL0(TIMER4) & TIMER_CTL0_CEN) == 0U ||
         timer_flag_get(TIMER0, TIMER_FLAG_BRK) != RESET)
+    {
         return false;
+    }
     TIMER_CNT(TIMER4) = 0U;
     return powerActive() && timer_flag_get(TIMER0, TIMER_FLAG_BRK) == RESET;
 }
@@ -322,3 +306,35 @@ bool testHardwareStop()
 }
 
 } // namespace board
+
+extern "C"
+{
+/* TIMER3 由板级代码独立配置，5 kHz 时基暂只执行编码器观测。 */
+void TIMER3_IRQHandler(void)
+{
+    if (timer_interrupt_flag_get(TIMER3, TIMER_INT_FLAG_UP) != RESET)
+    {
+        timer_interrupt_flag_clear(TIMER3, TIMER_INT_FLAG_UP);
+        app_encoder_tick();
+    }
+}
+
+/* 未由生成文件提供的内核故障入口，先撤销功率输出，再停留供调试器查看。 */
+void MemManage_Handler(void)
+{
+    app_fault_stop();
+    while (1) {}
+}
+
+void BusFault_Handler(void)
+{
+    app_fault_stop();
+    while (1) {}
+}
+
+void UsageFault_Handler(void)
+{
+    app_fault_stop();
+    while (1) {}
+}
+}
