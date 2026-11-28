@@ -125,7 +125,7 @@ public:
     CurrentSense current_sense{};
     Foc foc{};
     Controller controller{};
-    TrapezoidTrajectory trap_traj{};
+    SCurveTrajectory trajectory_{};
 
 private:
     enum class PowerCommand : uint8_t

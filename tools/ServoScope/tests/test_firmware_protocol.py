@@ -18,6 +18,7 @@ def test_current_firmware_packets(tmp_path):
         fw / "app/motor/axis.cpp",
         fw / "app/motor/controller.cpp",
         fw / "app/motor/trapezoid_trajectory.cpp",
+        fw / "app/motor/trajectory.cpp",
         fw / "app/motor/encoder.cpp",
         fw / "app/motor/current_sense.cpp",
         fw / "app/motor/foc.cpp",

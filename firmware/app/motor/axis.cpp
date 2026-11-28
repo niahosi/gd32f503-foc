@@ -16,7 +16,7 @@ void Axis::initialize(uint16_t initial_count)
     encoder.initialize({0.0002f, 1000.0f, 4096U, 3U}, initial_count);
     current_sense.initialize(adc_config::hardware);
     controller.initialize({0.0002f, 15.0f, 0.0025f, 0.05f, 20.0f});
-    trap_traj.initialize({0.0002f, 20000.0f, 20000.0f, 1800.0f});
+    trajectory_.initialize({0.0002f, 20000.0f, 250000.0f});
     velocity_ramp_ref_ = 0.0f;
     epoch_ = 0U;
     pending_command_ = PowerCommand::None;
@@ -47,7 +47,7 @@ void Axis::disarm()
     foc.reset(0.0f);
     controller.reset();
     controller.output = {};
-    trap_traj.invalidate();
+    trajectory_.invalidate();
     pos_hold = {};
     runtime.drive = DriveMode::Off;
     if (runtime.power_state != PowerState::Fault)
@@ -103,7 +103,7 @@ void Axis::controlTick()
     if (mode != last_mode_)
     {
         controller.reset();
-        trap_traj.invalidate();
+        trajectory_.invalidate();
         pos_hold = {};
         velocity_ramp_ref_ = estimate.vel_est_rad_s;
         last_mode_ = mode;
@@ -203,7 +203,7 @@ void Axis::controlTick()
             runtime.oc_recovering = true;
             runtime.oc_ticks = 0;
             controller.reset();
-            trap_traj.invalidate();
+            trajectory_.invalidate();
             pos_hold = {};
             publish(PowerCommand::Stop, 0, false, epoch);
             return;
@@ -240,22 +240,32 @@ void Axis::controlTick()
     if (mode == State::Position)
     {
         input.mode = Controller::Mode::Position;
-        if (!trap_traj.state.initialized)
+        if (!trajectory_.state().initialized)
         {
-            trap_traj.reset(estimate.pos_est_rad, estimate.vel_est_rad_s);
+            trajectory_.reset(estimate.pos_est_rad);
         }
         const float target = command.pos_tgt_rad;
-        if (target != trap_traj.state.pos_tgt_rad)
+        if (target != trajectory_.state().pos_tgt_rad)
         {
+            const float follow_err = trajectory_.state().pos_ref_rad - estimate.pos_est_rad;
+            const bool stalled_reverse =
+                std::abs(follow_err) > 20.0f &&
+                follow_err * (estimate.pos_est_rad - target) > 0.0f;
             if (pos_hold.phase == PositionHold::Phase::Holding)
             {
                 controller.vel_integ_a = pos_hold.run_integ_a;
-                trap_traj.reset(estimate.pos_est_rad, estimate.vel_est_rad_s);
+                trajectory_.reset(estimate.pos_est_rad);
+            }
+            else if (stalled_reverse)
+            {
+                /* 顶限位或抓握受阻导致轨迹参考跑飞时，反向新目标从当前位置立即重规划并清堵转积分。 */
+                trajectory_.reset(estimate.pos_est_rad);
+                controller.reset();
             }
             pos_hold = {};
         }
-        TrapezoidTrajectory::Reference ref{};
-        if (!trap_traj.update(target, input.vel_lim_rad_s, ref))
+        SCurveTrajectory::Reference ref{};
+        if (!trajectory_.update(target, input.vel_lim_rad_s, ref))
         {
             trip(ControllerFault);
             stopControl();
@@ -264,16 +274,14 @@ void Axis::controlTick()
         }
         input.pos_ref_rad = ref.pos_ref_rad;
         input.vel_ff_rad_s = ref.vel_ref_rad_s;
-        /* 使用当前电机资料的实际减速比 4356/169，替换旧轴的 220:1。 */
-        /* 输出轴转 1° 时，电机轴转过 (4356/169) × (π/180) 弧度，保留原式单精度舍入。 */
-        constexpr float output_deg_to_motor_rad = 0.4498612f;
-        const float enter = config.hold_enter_deg * output_deg_to_motor_rad;
-        const float exit = config.hold_exit_deg * output_deg_to_motor_rad;
+        /* 与原 G491 使用同一电机及传动：输出端角度按 220:1 换算为电机轴弧度。 */
+        const float enter = config.hold_enter_deg * 220.0f * (3.14159265358979323846f / 180.0f);
+        const float exit = config.hold_exit_deg * 220.0f * (3.14159265358979323846f / 180.0f);
         const float error = std::abs(target - estimate.pos_est_rad);
-        input.pos_deadband_rad = trap_traj.state.settled ? enter : 0;
+        input.pos_deadband_rad = trajectory_.state().settled ? enter : 0;
         input.hold = pos_hold.phase == PositionHold::Phase::Holding ? Controller::Hold::Active
                                                                     : Controller::Hold::Off;
-        if (!trap_traj.state.settled || error >= exit)
+        if (!trajectory_.state().settled || error >= exit)
         {
             if (pos_hold.phase == PositionHold::Phase::Holding)
             {

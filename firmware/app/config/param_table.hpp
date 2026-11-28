@@ -56,9 +56,9 @@ inline Entry find(Axis& axis, uint16_t id)
         {0x50U, &axis.foc.cfg.kp, nullptr, 0.0f, 0.1f, 0.0f},
         {0x51U, &axis.foc.cfg.ki, nullptr, 0.0f, 600.0f, 0.0f},
         {0x52U, nullptr, &axis.config.vel_ramp_rate_rad_s2, 0.0f, 1000000.0f, 0.0f},
-        {0x53U, &axis.trap_traj.cfg.vel_lim_rad_s, nullptr, 0.01f, 1800.0f, 0.0f},
-        {0x54U, &axis.trap_traj.cfg.acc_lim_rad_s2, nullptr, 0.01f, 1000000.0f, 0.0f},
-        {0x55U, &axis.trap_traj.cfg.dec_lim_rad_s2, nullptr, 0.01f, 1000000.0f, 0.0f},
+        {0x53U, nullptr, &axis.config.vel_lim_rad_s, 0.01f, 1800.0f, 0.0f},
+        {0x54U, &axis.trajectory_.config().acc_lim_rad_s2, nullptr, 0.01f, 1000000.0f, 0.0f},
+        {0x55U, &axis.trajectory_.config().acc_lim_rad_s2, nullptr, 0.01f, 1000000.0f, 0.0f},
     };
     for (const auto& entry : table)
     {
@@ -85,6 +85,11 @@ inline bool access(Axis& axis, uint16_t id, float& value, bool write)
             return false;
         }
         entry.write(value);
+        if (id == 0x54U || id == 0x55U)
+        {
+            /* S 曲线加减速共用上限，修改后重新建立规划参数。 */
+            axis.trajectory_.initialize(axis.trajectory_.config());
+        }
     }
     value = entry.read();
     return true;

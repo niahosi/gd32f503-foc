@@ -103,7 +103,7 @@ void serial_process()
             {
                 size = legacy_protocol.process(frame, length, response);
             }
-            if (size == 0)
+            if (size == 0U)
             {
                 continue;
             }

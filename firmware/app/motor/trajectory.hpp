@@ -2,13 +2,96 @@
 
 /**
  * @file trajectory.hpp
- * @brief ODrive 风格梯形位置轨迹规划器。
+ * @brief G491 S 曲线与保留的梯形位置轨迹规划器。
  */
+
+class SCurveTrajectory
+{
+public:
+    struct Config
+    {
+        float dt_s;            ///< 更新周期，单位 s。
+        float acc_lim_rad_s2;  ///< 最大加速度，单位 rad/s²。
+        float jerk_lim_rad_s3; ///< 最大加加速度，单位 rad/s³。
+    };
+
+    struct State
+    {
+        float pos_ref_rad;
+        float vel_ref_rad_s;
+        float acc_ref_rad_s2;
+        float pos_tgt_rad;
+        float elapsed_s;
+        float duration_s;
+        bool initialized;
+        bool settled;
+    };
+
+    struct Reference
+    {
+        float pos_ref_rad;
+        float vel_ref_rad_s;
+        float acc_ref_rad_s2;
+    };
+
+    /** @brief 载入规划参数，清空分段轨迹；首次使用前还需 reset()。 */
+    void initialize(const Config& cfg);
+    /** @brief 以当前位置建立静止参考，单位 rad。 */
+    void reset(float pos_rad);
+    /** @brief 撤销当前轨迹，下一次位置控制前需重新 reset()。 */
+    void invalidate();
+    /** @brief 更新位置目标并推进一拍，速度上限单位 rad/s。 */
+    /** @pre Axis 已在进入位置模式时检查 initialized，必要时调用 reset()。 */
+    bool update(float pos_tgt_rad, float vel_lim_rad_s, Reference& ref);
+    /** @brief 读取规划状态，不推进轨迹。 */
+    const State& state() const;
+    Config& config()
+    {
+        return cfg_;
+    }
+
+private:
+    struct Segment
+    {
+        float start_time_s;
+        float duration_s;
+        float jerk_rad_s3;
+        float pos_rad;
+        float vel_rad_s;
+        float acc_rad_s2;
+    };
+
+    struct SpeedChange
+    {
+        float jerk_time_s;
+        float constant_acc_time_s;
+        float duration_s;
+    };
+
+    static float clamp(float value, float minimum, float maximum);
+    SpeedChange speedChange(float vel_delta_rad_s) const;
+    float transitionDistance(float initial_vel_rad_s, float final_vel_rad_s) const;
+    void
+    buildSegment(unsigned int index, float duration_s, float jerk_rad_s3, float& time_s, Reference& state);
+    bool plan(float pos_tgt_rad, float vel_lim_rad_s);
+    bool planBraking(float pos_tgt_rad, float vel_lim_rad_s);
+    Reference evaluate(float time_s) const;
+
+    Config cfg_{};
+    State state_{};
+    Segment segments_[7]{};
+    float origin_{};
+    float direction_{1.0f};
+    float profile_end_pos_rad_{};
+    float planned_vel_lim_rad_s_{};
+    bool config_valid_{};
+    bool braking_{};
+};
 
 /**
  * @brief ODrive TrapTraj 思路的梯形轨迹；短距离自动退化为三角速度曲线。
  * @note 算法参考 ODrive Robotics TrapTraj（MIT License），单位为 rad、rad/s、rad/s²。
- *       独立实现在 trapezoid_trajectory.cpp，Axis 位置模式使用此规划器。
+ *       独立实现在 trapezoid_trajectory.cpp，当前 Axis 使用上方 G491 S 曲线，此类保留供独立测试。
  */
 class TrapezoidTrajectory
 {

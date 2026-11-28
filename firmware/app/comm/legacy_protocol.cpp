@@ -548,7 +548,7 @@ void LegacyProtocol::applyZero(uint16_t enabled)
     axis_.command.pos_tgt_rad = actual;
     axis_.command.mode = Axis::State::Position;
     /* 清掉旧轨迹的速度、加速度和速度积分，避免写零后仍沿旧目标继续运动。 */
-    axis_.trap_traj.reset(actual);
+    axis_.trajectory_.reset(actual);
     axis_.pos_hold = {};
     axis_.controller.reset();
 }

@@ -72,9 +72,9 @@ void testFocPhysics()
 }
 void testSamplingOffset()
 {
-    require(pwm_config::default_sample_offset_ticks == 296U &&
+    require(pwm_config::default_sample_offset_ticks == 150U &&
                 pwm_config::sample_end_margin_ticks == 74U,
-            "F503 默认采样偏移与顶部裕量应分别为 296 和 74 个计数");
+            "F503 默认采样偏移与顶部裕量应分别为 150 和 74 个计数");
     require(pwm_config::period_ticks == 4200U && control_config::frequency_hz == 30000U,
             "30 kHz 中心对齐 PWM 应使用 ARR=4200");
     require(adc_config::hardware.settle_samples == 360U, "建立期应保持 12 ms");

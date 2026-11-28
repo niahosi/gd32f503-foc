@@ -41,7 +41,7 @@ add_executable(${PROJECT_NAME}
     firmware/app/motor/foc.cpp
     firmware/app/motor/axis.cpp
     firmware/app/motor/controller.cpp
-    firmware/app/motor/trapezoid_trajectory.cpp
+    firmware/app/motor/trajectory.cpp
     firmware/app/comm/legacy_protocol.cpp
     firmware/app/comm/uart.cpp
     firmware/app/debug/debug_link.cpp
@@ -56,7 +56,7 @@ set_source_files_properties(
     firmware/app/motor/encoder.cpp
     firmware/app/motor/axis.cpp
     firmware/app/motor/controller.cpp
-    firmware/app/motor/trapezoid_trajectory.cpp
+    firmware/app/motor/trajectory.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
 target_include_directories(${PROJECT_NAME} PRIVATE

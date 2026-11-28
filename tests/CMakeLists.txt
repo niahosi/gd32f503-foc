@@ -30,6 +30,7 @@ set(AXIS_SOURCES
     "${FW_ROOT}/app/motor/axis.cpp"
     "${FW_ROOT}/app/motor/controller.cpp"
     "${FW_ROOT}/app/motor/trapezoid_trajectory.cpp"
+    "${FW_ROOT}/app/motor/trajectory.cpp"
     "${FW_ROOT}/app/motor/encoder.cpp"
     "${FW_ROOT}/app/motor/current_sense.cpp"
     "${FW_ROOT}/app/motor/foc.cpp"

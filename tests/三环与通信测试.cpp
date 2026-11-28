@@ -252,8 +252,85 @@ void testReferences()
     axis.command.mode = Axis::State::Position;
     axis.command.pos_tgt_rad = 20;
     axis.controlTick();
-    check(axis.trap_traj.state.vel_ref_rad_s > 5, "进入位置模式应继承机械速度");
+    check(axis.trajectory_.state().vel_ref_rad_s < .01f, "与 G491 一致：进入位置模式从零轨迹速度起步");
 }
+void testG491PositionBehavior()
+{
+    reset();
+    markReady();
+    check(axis.trajectory_.config().acc_lim_rad_s2 == 20000.0f &&
+              axis.trajectory_.config().jerk_lim_rad_s3 == 250000.0f,
+          "S 曲线应沿用 G491 加速度及加加速度");
+    axis.command.mode = Axis::State::Position;
+    axis.command.pos_tgt_rad = 0.0f;
+    axis.encoder.estimate.pos_rad = -3.0f;
+    axis.controlTick();
+    // 在终点建立已结束轨迹，单独验证 220:1 的输出端 1 度死区。
+    axis.trajectory_.reset(0.0f);
+    axis.controlTick();
+    check(axis.controller.output.vel_ref_rad_s == 0.0f,
+          "距目标 3 rad 应处于 G491 的 3.84 rad 死区内");
+    axis.encoder.estimate.pos_rad = -4.0f;
+    axis.controlTick();
+    check(axis.controller.output.vel_ref_rad_s > 0.0f,
+          "距目标 4 rad 应退出 G491 内窗口并纠偏");
+
+    SCurveTrajectory profile;
+    profile.initialize({0.0002f, 20000.0f, 250000.0f});
+    profile.reset(0.0f);
+    SCurveTrajectory::Reference ref{};
+    float previous_acceleration = 0.0f;
+    for (unsigned i = 0; i < 200U; ++i)
+    {
+        check(profile.update(2000.0f, 1800.0f, ref), "G491 压限位轨迹应正常规划");
+        check(std::abs(ref.acc_ref_rad_s2 - previous_acceleration) <= 50.1f,
+              "S 曲线加速度每 200 us 的变化不能超过 jerk×dt");
+        previous_acceleration = ref.acc_ref_rad_s2;
+    }
+    check(ref.acc_ref_rad_s2 > 0.0f && ref.acc_ref_rad_s2 < 20000.0f,
+          "S 曲线起步不能像梯形轨迹一样立即使用最大加速度");
+}
+
+void testStalledReverseResync()
+{
+    reset();
+    markReady();
+    axis.command.mode = Axis::State::Position;
+    axis.command.pos_tgt_rad = 2850.0f;
+    axis.encoder.estimate.pos_rad = 934.0f;
+    axis.encoder.estimate.vel_rad_s = 0.0f;
+    /* 模拟在 934 rad 顶到机械限位，轨迹参考继续空跑到目标 2850 rad。 */
+    for (unsigned i = 0; i < 10000U; ++i)
+    {
+        axis.controlTick();
+    }
+    check(axis.trajectory_.state().pos_ref_rad > 2000.0f, "顶限位期间开环轨迹参考会继续推进");
+    check(axis.controller.output.iq_ref_a > 0.0f, "顶限位期间保持正向出力");
+
+    /* 反向给定 0 rad：首拍即应拉回 934 rad 起步并立刻产生负向速度与电流指令。 */
+    axis.command.pos_tgt_rad = 0.0f;
+    axis.controlTick();
+    check(axis.trajectory_.state().pos_ref_rad <= 934.0f,
+          "顶限位反向新目标必须立即从实际位置重规划，不能从跑飞参考空退");
+    check(axis.controller.output.vel_ref_rad_s < 0.0f && axis.controller.output.iq_ref_a < 0.0f,
+          "顶限位反向首拍必须立刻输出负向控制");
+
+    /* 负向限位同理：卡在 -50 rad、目标 -2000 rad 后反向给 +150 rad，首拍立即正向出力。 */
+    axis.command.pos_tgt_rad = -2000.0f;
+    axis.encoder.estimate.pos_rad = -50.0f;
+    for (unsigned i = 0; i < 10000U; ++i)
+    {
+        axis.controlTick();
+    }
+    check(axis.trajectory_.state().pos_ref_rad < -1000.0f, "负向限位参考已跑飞");
+    axis.command.pos_tgt_rad = 150.0f;
+    axis.controlTick();
+    check(axis.trajectory_.state().pos_ref_rad >= -50.0f &&
+              axis.controller.output.vel_ref_rad_s > 0.0f &&
+              axis.controller.output.iq_ref_a > 0.0f,
+          "负向限位反向首拍必须立刻输出正向控制");
+}
+
 void testOuterPlant(Axis::State mode)
 {
     reset();
@@ -298,6 +375,8 @@ int main()
     testHandBroadcast();
     testFrames();
     testReferences();
+    testG491PositionBehavior();
+    testStalledReverseResync();
     testOuterPlant(Axis::State::Velocity);
     testOuterPlant(Axis::State::Position);
     std::puts("三环与通信测试通过：速度跟踪、位置保持、G474 字节布局及 Flash 参数。");
