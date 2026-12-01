@@ -10,21 +10,26 @@ typedef struct
 {
     uint32_t configured_size;
     uint32_t write_offset;
-    uint8_t pending[8];
-    uint8_t pending_length;
+    uint8_t pending[256] __attribute__((aligned(8)));
+    uint16_t pending_length;
+    bool failed;
 } boot_flash_writer_t;
 
 static boot_flash_writer_t writer __attribute__((aligned(8)));
 
+/** @brief 将缓存按 8 字节边界补齐并写入暂存区。 */
 static bool flush_pending(void)
 {
     if (writer.pending_length == 0U)
     {
         return true;
     }
-    memset(writer.pending + writer.pending_length, 0xFF, sizeof(writer.pending) - writer.pending_length);
-    if (!flash_storage_program(FLASH_IMAGE_ADDR + writer.write_offset - writer.pending_length, writer.pending, 8U))
+    const uint16_t length = (writer.pending_length + 7U) & ~7U;
+    memset(writer.pending + writer.pending_length, 0xFF, length - writer.pending_length);
+    if (!flash_storage_program(FLASH_IMAGE_ADDR + writer.write_offset - writer.pending_length, writer.pending, length))
     {
+        /** @note 编程失败可能已写入部分字，须重新开始并擦除暂存区。 */
+        writer.failed = true;
         return false;
     }
     writer.pending_length = 0U;
@@ -38,7 +43,13 @@ bool boot_flash_begin_image(uint32_t image_size)
         return false;
     }
     memset(&writer, 0, sizeof(writer));
-    if (!flash_storage_erase(FLASH_IMAGE_ADDR, FLASH_IMAGE_SIZE))
+    const uint32_t erase_length = (image_size + FLASH_PAGE_BYTES - 1U) & ~(FLASH_PAGE_BYTES - 1U);
+    const uint32_t metadata_page = FLASH_IMAGE_ADDR + FLASH_IMAGE_SIZE - FLASH_PAGE_BYTES;
+    if (!flash_storage_erase(FLASH_IMAGE_ADDR, erase_length))
+    {
+        return false;
+    }
+    if (FLASH_IMAGE_ADDR + erase_length <= metadata_page && !flash_storage_erase(metadata_page, FLASH_PAGE_BYTES))
     {
         return false;
     }
@@ -46,20 +57,30 @@ bool boot_flash_begin_image(uint32_t image_size)
     return true;
 }
 
-bool boot_flash_append(const uint8_t *data, uint8_t length)
+bool boot_flash_append(const uint8_t *data, uint16_t length)
 {
-    if (data == NULL || length == 0U || length > 4U || writer.write_offset + length > writer.configured_size)
+    if (writer.failed || data == NULL || length == 0U || length > sizeof(writer.pending) ||
+        writer.write_offset + length > writer.configured_size)
     {
         return false;
     }
-    for (uint8_t i = 0U; i < length; ++i)
+    const uint32_t start = writer.write_offset;
+    const uint16_t pending_start = writer.pending_length;
+    while (length != 0U)
     {
-        writer.pending[writer.pending_length++] = data[i];
-        ++writer.write_offset;
+        const uint16_t available = sizeof(writer.pending) - writer.pending_length;
+        const uint16_t count = length < available ? length : available;
+        memcpy(writer.pending + writer.pending_length, data, count);
+        writer.pending_length += count;
+        writer.write_offset += count;
         if (writer.pending_length == sizeof(writer.pending) && !flush_pending())
         {
+            writer.write_offset = start;
+            writer.pending_length = pending_start;
             return false;
         }
+        data += count;
+        length -= count;
     }
     return true;
 }
@@ -76,7 +97,7 @@ bool boot_flash_finish_image(uint32_t expected_crc)
 {
     uint8_t crc_metadata[8];
     uint8_t length_metadata[8];
-    if (writer.write_offset != writer.configured_size || !flush_pending() ||
+    if (writer.failed || writer.write_offset != writer.configured_size || !flush_pending() ||
         !vectors_valid(FLASH_IMAGE_ADDR, writer.configured_size) ||
         boot_crc32((const void *)FLASH_IMAGE_ADDR, writer.configured_size) != expected_crc)
     {
@@ -111,11 +132,16 @@ bool boot_flash_application_valid(void)
 
 bool boot_flash_install_image(void)
 {
-    if (!boot_flash_image_valid() || !flash_storage_erase(FLASH_APP_ADDR, FLASH_APP_SIZE))
+    if (!boot_flash_image_valid())
     {
         return false;
     }
     const uint32_t length = *(const uint32_t *)FLASH_IMAGE_LEN_ADDR;
+    const uint32_t erase_length = (length + FLASH_PAGE_BYTES - 1U) & ~(FLASH_PAGE_BYTES - 1U);
+    if (!flash_storage_erase(FLASH_APP_ADDR, erase_length))
+    {
+        return false;
+    }
     const uint32_t programmed_length = (length + 7U) & ~7U;
     if (!flash_storage_program(FLASH_APP_ADDR, (const void *)FLASH_IMAGE_ADDR, programmed_length))
     {
@@ -127,10 +153,9 @@ bool boot_flash_install_image(void)
 
 bool boot_flash_discard_image(void)
 {
-    static const uint8_t invalid_metadata[8] = {0U};
-
-    /* 安装完成后清零长度；不能只清 CRC，因为合法镜像的 CRC 也可能为零。 */
-    if (!flash_storage_program(FLASH_IMAGE_LEN_ADDR, invalid_metadata, 8U))
+    /* 擦除暂存区最后一页清除末尾 CRC 与长度元数据，避免对未擦除地址直接编程触发 FMC PGERR。 */
+    const uint32_t metadata_page = FLASH_IMAGE_ADDR + FLASH_IMAGE_SIZE - FLASH_PAGE_BYTES;
+    if (!flash_storage_erase(metadata_page, FLASH_PAGE_BYTES))
     {
         return false;
     }

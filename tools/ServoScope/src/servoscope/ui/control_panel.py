@@ -141,6 +141,51 @@ class ControlPanel(QWidget):
         self.btn_send_target.clicked.connect(self._send_current_target)
         v_ctrl.addWidget(self.btn_send_target)
 
+        # --- 指令位置软限位（防止手滑或激励越界撞击机械硬限位） ---
+        lim_sep = QFrame()
+        lim_sep.setFrameShape(QFrame.Shape.HLine)
+        lim_sep.setStyleSheet("color: #243247;")
+        v_ctrl.addWidget(lim_sep)
+
+        self.chk_pos_limit = QCheckBox("启用位置指令软限位")
+        self.chk_pos_limit.setChecked(True)
+        self.chk_pos_limit.setToolTip("开启后，手动输入、拖动条和波形激励的位置目标都会被限制在下限～上限内。")
+        self.chk_pos_limit.toggled.connect(self._on_pos_limit_changed)
+        v_ctrl.addWidget(self.chk_pos_limit)
+
+        row_lim = QHBoxLayout()
+        row_lim.setSpacing(4)
+        self.spin_pos_min = QDoubleSpinBox()
+        self.spin_pos_min.setDecimals(0)
+        self.spin_pos_min.setRange(-1200.0, 1200.0)
+        self.spin_pos_min.setValue(0.0)
+        self.spin_pos_min.setPrefix("下限:")
+        self.spin_pos_min.valueChanged.connect(self._on_pos_limit_changed)
+
+        self.spin_pos_max = QDoubleSpinBox()
+        self.spin_pos_max.setDecimals(0)
+        self.spin_pos_max.setRange(-1200.0, 1200.0)
+        self.spin_pos_max.setValue(500.0)
+        self.spin_pos_max.setPrefix("上限:")
+        self.spin_pos_max.valueChanged.connect(self._on_pos_limit_changed)
+
+        row_lim.addWidget(self.spin_pos_min, 1)
+        row_lim.addWidget(self.spin_pos_max, 1)
+        v_ctrl.addLayout(row_lim)
+
+        row_zero = QHBoxLayout()
+        row_zero.setSpacing(4)
+        self.btn_set_zero = QPushButton("设为零位")
+        self.btn_set_zero.setToolTip("发送 0x18=1，将当前机械位置设为 0 rad")
+        self.btn_set_zero.clicked.connect(self.controller.zero_position)
+
+        self.btn_capture_upper = QPushButton("设当前为上限")
+        self.btn_capture_upper.setToolTip("读取当前实际位置并填入位置软限位上限")
+        self.btn_capture_upper.clicked.connect(self._capture_current_as_upper)
+        row_zero.addWidget(self.btn_set_zero, 1)
+        row_zero.addWidget(self.btn_capture_upper, 1)
+        v_ctrl.addLayout(row_zero)
+
         layout.addWidget(card_ctrl)
 
         # --- Card 2: Drive Actions & Hand Config ---
@@ -170,7 +215,7 @@ class ControlPanel(QWidget):
         self.btn_clear_fault = QPushButton("清故障")
         self.btn_clear_fault.clicked.connect(self.controller.clear_fault)
         self.btn_clear_fault.setEnabled(False)
-        self.btn_clear_fault.setToolTip("原生串口请在 Ozone 停机并设置 axis.command.clear_errors=true。")
+        self.btn_clear_fault.setToolTip("发送清故障指令（原生串口写 0x2F=0 停机并清除底层锁存故障）。")
 
         self.btn_mock_fault = QPushButton("注入过流故障")
         self.btn_mock_fault.setObjectName("warnBtn")
@@ -286,6 +331,7 @@ class ControlPanel(QWidget):
         outer.addWidget(scroll)
 
         self._sync_chirp_fields()
+        self._on_pos_limit_changed()
         self._on_mode_changed(self.combo_mode.currentIndex())
 
     def _rebuild_mode_segments(self) -> None:
@@ -341,6 +387,42 @@ class ControlPanel(QWidget):
         self.btn_mock_fault.setVisible(is_mock)
         self.btn_mock_fault.setEnabled(is_mock)
 
+    def _on_pos_limit_changed(self, *_args) -> None:
+        enabled = self.chk_pos_limit.isChecked()
+        lo = self.spin_pos_min.value()
+        hi = self.spin_pos_max.value()
+        if lo > hi:
+            lo, hi = hi, lo
+        self.spin_pos_min.setEnabled(enabled)
+        self.spin_pos_max.setEnabled(enabled)
+        self.controller.set_position_limits(enabled, lo, hi)
+        if self.current_mode() == ControlMode.POSITION:
+            self._apply_position_range()
+
+    def _capture_current_as_upper(self) -> None:
+        snap = self.controller.get_snapshot()
+        if snap.position is not None and snap.position == snap.position:
+            val = max(-1200.0, min(1200.0, round(snap.position)))
+            self.spin_pos_max.setValue(val)
+            self.chk_pos_limit.setChecked(True)
+
+    def _apply_position_range(self) -> None:
+        if self.chk_pos_limit.isChecked():
+            lo = min(self.spin_pos_min.value(), self.spin_pos_max.value())
+            hi = max(self.spin_pos_min.value(), self.spin_pos_max.value())
+        else:
+            lo, hi = -1200.0, 1200.0
+        self._syncing_slider = True
+        cur = self.spin_target.value()
+        self.spin_target.setRange(lo, hi)
+        slider_lo = max(-10000, int(round(lo * self._slider_scale)))
+        slider_hi = min(10000, int(round(hi * self._slider_scale)))
+        self.slider_target.setRange(slider_lo, slider_hi)
+        clamped = max(lo, min(hi, cur))
+        self.spin_target.setValue(clamped)
+        self.slider_target.setValue(int(round(clamped * self._slider_scale)))
+        self._syncing_slider = False
+
     def _on_mode_changed(self, idx: int) -> None:
         if idx < 0 or idx >= len(self.MODE_ITEMS):
             return
@@ -351,6 +433,9 @@ class ControlPanel(QWidget):
         self.btn_send_target.setText(
             "下发停机指令" if mode == ControlMode.DISABLED else f"下发{self.SHORT_MODE_LABELS.get(mode, '')}目标"
         )
+        if mode == ControlMode.POSITION:
+            self._apply_position_range()
+            return
         self._syncing_slider = True
         self.spin_target.setRange(lo, hi)
         slider_lo = max(-10000, int(lo * self._slider_scale))
@@ -447,6 +532,7 @@ class ControlPanel(QWidget):
         self.spin_offset.setDecimals(3 if caps.supports_float_position else 0)
         self.btn_calib.setEnabled(caps.supports_calibrate)
         self.btn_clear_fault.setEnabled(caps.supports_clear_fault)
+        self.btn_set_zero.setEnabled(caps.supports_zero_position)
         self.btn_hand.setEnabled(
             not caps.supports_float_position and ControlMode.POSITION in caps.supported_modes
         )

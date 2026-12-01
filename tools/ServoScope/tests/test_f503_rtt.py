@@ -22,20 +22,14 @@ def test_declares_only_real_capabilities():
 def test_actual_firmware_wire_format(tmp_path):
     root = Path(__file__).resolve().parents[3]
     fw = root / 'firmware'
-    if not shutil.which('g++') or not (fw / 'app/debug/debug_link.cpp').exists():
+    if not shutil.which('g++') or not (fw / 'app/main/app.cpp').exists():
         pytest.skip('需要工程固件源码和宿主C++编译器')
     binary = tmp_path / 'rtt_bridge'
-    includes = [fw / 'common', fw / 'app/main', fw / 'app/config', fw / 'app/motor', fw / 'app/comm', fw / 'app/debug']
+    includes = [fw / 'common', fw / 'app/main', fw / 'app/config', fw / 'app/motor', fw / 'app/comm']
     sources = [
         fw / 'app/motor/axis.cpp',
-        fw / 'app/motor/controller.cpp',
-        fw / 'app/motor/encoder.cpp',
-        fw / 'app/motor/current_sense.cpp',
-        fw / 'app/motor/foc.cpp',
-        fw / 'app/motor/trapezoid_trajectory.cpp',
-        fw / 'app/motor/trajectory.cpp',
-        fw / 'app/main/device_config.cpp',
-        fw / 'app/debug/debug_link.cpp',
+        fw / 'app/motor/motor_core.cpp',
+        fw / 'app/main/app.cpp',
     ]
     subprocess.run(['g++', '-std=c++17', '-O1', *[f'-I{inc}' for inc in includes],
                     str(Path(__file__).with_name('RTT固件桥接.cpp')),

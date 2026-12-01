@@ -13,17 +13,12 @@ def test_current_firmware_packets(tmp_path):
     fw = root / "firmware"
     if not shutil.which("g++") or not (fw / "app/motor/axis.cpp").exists():
         pytest.skip("当前环境不具备固件主机编译条件")
-    includes = [fw / "common", fw / "app/main", fw / "app/config", fw / "app/motor", fw / "app/comm", fw / "app/debug"]
+    includes = [fw / "common", fw / "app/main", fw / "app/config", fw / "app/motor", fw / "app/comm"]
     sources = [
         fw / "app/motor/axis.cpp",
-        fw / "app/motor/controller.cpp",
-        fw / "app/motor/trapezoid_trajectory.cpp",
-        fw / "app/motor/trajectory.cpp",
-        fw / "app/motor/encoder.cpp",
-        fw / "app/motor/current_sense.cpp",
-        fw / "app/motor/foc.cpp",
-        fw / "app/comm/legacy_protocol.cpp",
-        fw / "app/main/device_config.cpp",
+        fw / "app/motor/motor_core.cpp",
+        fw / "app/comm/comm.cpp",
+        fw / "app/main/app.cpp",
     ]
     binary = tmp_path / "协议桥接"
     subprocess.run(["g++", "-std=c++17", "-O1", *[f"-I{inc}" for inc in includes],

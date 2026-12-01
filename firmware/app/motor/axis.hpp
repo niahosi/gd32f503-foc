@@ -1,11 +1,146 @@
 #pragma once
 
-#include "controller.hpp"
-#include "current_sense.hpp"
-#include "encoder.hpp"
-#include "foc.hpp"
-#include "motor_config.hpp"
-#include "trajectory.hpp"
+#include "motor_core.hpp"
+
+/**
+ * @file axis.hpp
+ * @brief 单轴控制、G491 S 曲线与梯形位置轨迹规划器声明。
+ */
+
+/**
+ * @brief 梯形速度规划 + FIR 滑动平均滤波 S 曲线轨迹规划器。
+ * @note 梯形速度经长度为 N = round(acc_lim / (jerk_lim * dt)) 的矩形窗滑动平均后，
+ *       加速度严格呈梯形（加加速度有界且连续），在有限时间内零超调精确到达目标位置。
+ */
+class SCurveTrajectory
+{
+public:
+    static constexpr unsigned int max_fir_samples = 512U;
+
+    struct Config
+    {
+        float dt_s;            ///< 更新周期，单位 s。
+        float acc_lim_rad_s2;  ///< 最大加速度，单位 rad/s²。
+        float jerk_lim_rad_s3; ///< 最大加加速度，单位 rad/s³（决定 FIR 平滑窗口时长 Tf = a/j）。
+    };
+
+    struct State
+    {
+        float pos_ref_rad;
+        float vel_ref_rad_s;
+        float acc_ref_rad_s2;
+        float pos_tgt_rad;
+        float elapsed_s;
+        float duration_s;
+        bool initialized;
+        bool settled;
+    };
+
+    struct Reference
+    {
+        float pos_ref_rad;
+        float vel_ref_rad_s;
+        float acc_ref_rad_s2;
+    };
+
+    /** @brief 载入规划参数并计算 FIR 窗口长度；首次使用前还需 reset()。 */
+    void initialize(const Config& cfg);
+    /** @brief 以当前位置建立静止参考并刷满 FIR 缓冲，单位 rad。 */
+    void reset(float pos_rad);
+    /** @brief 撤销当前轨迹，下一次位置控制前需重新 reset()。 */
+    void invalidate();
+    /** @brief 推进一拍梯形规划与 FIR 滑动平均，速度上限单位 rad/s。 */
+    /** @pre Axis 已在进入位置模式时检查 initialized，必要时调用 reset()。 */
+    bool update(float pos_tgt_rad, float vel_lim_rad_s, Reference& ref);
+    /** @brief 读取规划状态，不推进轨迹。 */
+    const State& state() const;
+    Config& config()
+    {
+        return cfg_;
+    }
+
+private:
+    static float clamp(float value, float minimum, float maximum);
+
+    Config cfg_{};
+    State state_{};
+    float fir_pos_buf_[max_fir_samples]{};
+    float fir_vel_buf_[max_fir_samples]{};
+    double fir_pos_sum_{};
+    double fir_vel_sum_{};
+    float fir_origin_{};
+    float trap_pos_rad_{};
+    float trap_vel_rad_s_{};
+    unsigned int window_n_{1U};
+    unsigned int fir_idx_{};
+    unsigned int settled_ticks_{};
+    bool config_valid_{};
+};
+
+/**
+ * @brief ODrive TrapTraj 思路的梯形轨迹；短距离自动退化为三角速度曲线。
+ * @note 算法参考 ODrive Robotics TrapTraj（MIT License），单位为 rad、rad/s、rad/s²。
+ *       梯形轨迹的实现在 tests/trapezoid_trajectory.cpp，供独立测试使用。
+ */
+class TrapezoidTrajectory
+{
+public:
+    struct Config
+    {
+        float dt_s;                   ///< 更新周期，单位 s。
+        float acc_lim_rad_s2;         ///< 最大加速度，单位 rad/s²。
+        float dec_lim_rad_s2;         ///< 最大减速度，单位 rad/s²。
+        float vel_lim_rad_s{1800.0f}; ///< 轨迹巡航速度，单位 rad/s。
+    };
+
+    struct State
+    {
+        float pos_ref_rad;
+        float vel_ref_rad_s;
+        float acc_ref_rad_s2;
+        float pos_tgt_rad;
+        float elapsed_s;
+        float duration_s;
+        bool initialized;
+        bool settled;
+    };
+
+    struct Reference
+    {
+        float pos_ref_rad;
+        float vel_ref_rad_s;
+        float acc_ref_rad_s2;
+    };
+
+    /** @brief 载入规划参数并撤销旧轨迹。 */
+    void initialize(const Config& cfg);
+    /** @brief 以当前机械位置和速度建立参考，单位 rad、rad/s。 */
+    void reset(float pos_rad, float vel_rad_s = 0.0f);
+    /** @brief 撤销当前规划，停止继续推进。 */
+    void invalidate();
+    /** @brief 目标或速度限制改变时重规划，再推进一拍；单位为 rad 和 rad/s。 */
+    bool update(float pos_tgt_rad, float vel_lim_rad_s, Reference& ref);
+
+    Config cfg{};
+    State state{};
+
+private:
+    bool plan(float pos_tgt_rad, float vel_lim_rad_s);
+    Reference evaluate(float time_s) const;
+
+    float start_pos_rad_{};
+    float initial_vel_rad_s_{};
+    float accel_rad_s2_{};
+    float cruise_vel_rad_s_{};
+    float decel_rad_s2_{};
+    float accel_time_s_{};
+    float cruise_time_s_{};
+    float decel_time_s_{};
+    float accel_end_pos_rad_{};
+    float planned_vel_lim_rad_s_{};
+    float planned_acc_lim_rad_s2_{}, planned_dec_lim_rad_s2_{};
+    bool plan_valid_{};
+};
 
 /** @brief 单轴入口：统一管理三环目标、校准、功率状态和反馈。 */
 class Axis
@@ -61,6 +196,7 @@ public:
         volatile uint16_t oc_time_ms{800U};
         volatile float vel_lim_rad_s{1800.0f};
         volatile float vel_ramp_rate_rad_s2{}; ///< 0 直接给定，大于 0 时限制速度给定变化率。
+        volatile float pos_filter_bw_hz{4.0f}; ///< 位置二阶临界阻尼滤波带宽（Hz）；0=点到点 S 曲线，推荐 3~10 Hz。
         volatile float hold_enter_deg{1.0f}, hold_exit_deg{1.5f};
         uint32_t adc_offset_ticks{pwm_config::default_sample_offset_ticks};
     };
@@ -116,11 +252,23 @@ public:
     void disarm(); ///< 同步撤销命令和软件驱动状态，调用者随后关断硬件。
     void trip(uint32_t reason);
 
+    /** @brief 二阶临界阻尼位置滤波器状态（用于平滑低频阶梯流位置指令）。 */
+    struct PosFilter
+    {
+        float pos_ref_rad{};    ///< 滤波后的位置参考，单位 rad。
+        float vel_ref_rad_s{};  ///< 滤波后的速度前馈，单位 rad/s。
+        float acc_ref_rad_s2{}; ///< 当前参考加速度，单位 rad/s²。
+        float last_tgt_rad{};   ///< 上一拍输入目标位置，用于检测新目标退出保持。
+        bool initialized{};     ///< 是否已从当前实际位置建立初值。
+        bool settled{};         ///< 是否已收敛到位且速度接近零。
+    };
+
     Config config{};
     Command command{};
     Estimate estimate{};
     Runtime runtime{};
     PositionHold pos_hold{};
+    PosFilter pos_filter{};
     Encoder encoder{};
     CurrentSense current_sense{};
     Foc foc{};

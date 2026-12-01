@@ -12,30 +12,24 @@ set(FW_INCLUDES
     "${FW_ROOT}/app/config"
     "${FW_ROOT}/app/motor"
     "${FW_ROOT}/app/comm"
-    "${FW_ROOT}/app/debug"
 )
 
 enable_testing()
-add_executable(encoder_tests 编码器测试.cpp "${FW_ROOT}/app/motor/encoder.cpp")
+add_executable(encoder_tests 编码器测试.cpp "${FW_ROOT}/app/motor/motor_core.cpp")
 target_include_directories(encoder_tests PRIVATE ${FW_INCLUDES})
 target_compile_options(encoder_tests PRIVATE -Wall -Wextra -Werror)
 add_test(NAME encoder_tests COMMAND encoder_tests)
 
-add_executable(current_sense_tests 电流采样测试.cpp "${FW_ROOT}/app/motor/current_sense.cpp")
+add_executable(current_sense_tests 电流采样测试.cpp "${FW_ROOT}/app/motor/motor_core.cpp")
 target_include_directories(current_sense_tests PRIVATE ${FW_INCLUDES})
 target_compile_options(current_sense_tests PRIVATE -Wall -Wextra -Werror)
 add_test(NAME current_sense_tests COMMAND current_sense_tests)
 
 set(AXIS_SOURCES
     "${FW_ROOT}/app/motor/axis.cpp"
-    "${FW_ROOT}/app/motor/controller.cpp"
-    "${FW_ROOT}/app/motor/trapezoid_trajectory.cpp"
-    "${FW_ROOT}/app/motor/trajectory.cpp"
-    "${FW_ROOT}/app/motor/encoder.cpp"
-    "${FW_ROOT}/app/motor/current_sense.cpp"
-    "${FW_ROOT}/app/motor/foc.cpp"
+    "${FW_ROOT}/app/motor/motor_core.cpp"
 )
-add_executable(foc_tests FOC数学与闭环测试.cpp "${FW_ROOT}/app/motor/foc.cpp")
+add_executable(foc_tests FOC数学与闭环测试.cpp "${FW_ROOT}/app/motor/motor_core.cpp")
 target_include_directories(foc_tests PRIVATE ${FW_INCLUDES})
 target_compile_options(foc_tests PRIVATE -Wall -Wextra -Werror)
 add_test(NAME foc_tests COMMAND foc_tests)
@@ -48,8 +42,8 @@ add_test(NAME axis_current_tests COMMAND axis_current_tests)
 add_executable(axis_protocol_tests 三环与通信测试.cpp 支持/Flash模拟.cpp
     "${FW_ROOT}/bsp/gd32f503/identity.c"
     ${AXIS_SOURCES}
-    "${FW_ROOT}/app/comm/legacy_protocol.cpp"
-    "${FW_ROOT}/app/main/device_config.cpp"
+    "${FW_ROOT}/app/comm/comm.cpp"
+    "${FW_ROOT}/app/main/app.cpp"
 )
 target_include_directories(axis_protocol_tests PRIVATE ${FW_INCLUDES})
 target_compile_options(axis_protocol_tests PRIVATE -Wall -Wextra -Werror)
@@ -65,7 +59,7 @@ target_include_directories(boot_upgrade_tests PRIVATE ${FW_INCLUDES} "${FW_ROOT}
 target_compile_options(boot_upgrade_tests PRIVATE -Wall -Wextra -Werror)
 add_test(NAME boot_upgrade_tests COMMAND boot_upgrade_tests)
 
-add_executable(trapezoid_tests 梯形轨迹测试.cpp "${FW_ROOT}/app/motor/trapezoid_trajectory.cpp")
+add_executable(trapezoid_tests 梯形轨迹测试.cpp trapezoid_trajectory.cpp)
 target_include_directories(trapezoid_tests PRIVATE ${FW_INCLUDES})
 target_compile_options(trapezoid_tests PRIVATE -Wall -Wextra -Werror)
 add_test(NAME trapezoid_tests COMMAND trapezoid_tests)
@@ -90,8 +84,7 @@ add_test(NAME identity_generic_tests COMMAND identity_generic_tests)
 add_executable(rtt_debug_tests RTT调试协议测试.cpp 支持/Flash模拟.cpp
     "${FW_ROOT}/bsp/gd32f503/identity.c"
     ${AXIS_SOURCES}
-    "${FW_ROOT}/app/main/device_config.cpp"
-    "${FW_ROOT}/app/debug/debug_link.cpp"
+    "${FW_ROOT}/app/main/app.cpp"
 )
 target_include_directories(rtt_debug_tests PRIVATE ${FW_INCLUDES})
 target_compile_options(rtt_debug_tests PRIVATE -Wall -Wextra -Werror)

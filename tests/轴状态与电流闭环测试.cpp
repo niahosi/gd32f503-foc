@@ -1,5 +1,5 @@
 #include "axis.hpp"
-#include "motor_config.hpp"
+#include "motor_core.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -97,31 +97,25 @@ void testStartup(Axis::State requested = Axis::State::Velocity,
         check(item.runtime.error == 0U, "正常搜 Z 和对齐不能产生错误");
     }
     check(item.encoder.calibration.status.state == RotorCalibration::State::Ready && !out.enable &&
-              !out.wake && item.runtime.power_state == Axis::PowerState::Off,
-          "对齐结束应关闭功率并保留方向与偏置");
-    item.current_sense.invalidateCalibration();
+              out.wake && item.runtime.power_state == Axis::PowerState::Ready &&
+              item.current_sense.state == CurrentSense::State::Ready,
+          "对齐结束应关闭三相输出，保留电角度标定和电流零偏");
     input.outputs_active = false;
     item.controlTick();
-    item.currentTick(input);
+    out = item.currentTick(input);
     if (requested == Axis::State::Calibrating && !position_during_calibration)
     {
         check(item.command.mode == Axis::State::Off &&
-                  item.runtime.power_state == Axis::PowerState::Off && item.runtime.error == 0,
+                  item.runtime.state == Axis::State::Off &&
+                  item.runtime.power_state == Axis::PowerState::Ready && item.runtime.error == 0,
               "上电仅校准时完成后应停机，不能自动追逐零位置");
         item.controlTick();
-        check(!item.currentTick(input).wake, "校准完成后无命令不能反复启动");
+        out = item.currentTick(input);
+        check(out.wake && !out.enable && !out.start_calibration,
+              "校准完成后无运动命令应保持待机");
         return;
     }
-    check(item.runtime.power_state == Axis::PowerState::Waking, "对齐后应重新做运行零偏再进入三环");
-    item.current_sense.state = CurrentSense::State::Ready;
-    item.current_sense.measurement.current_valid = true;
-    input.now_ms += 5;
-    item.currentTick(input);
-    item.currentTick(input);
-    check(item.runtime.power_state == Axis::PowerState::Ready, "标定结果有效后再次就绪");
-    item.controlTick();
-    out = item.currentTick(input);
-    check(out.enable && out.guard_ms == 20U &&
+    check(out.wake && out.enable && !out.start_calibration && out.guard_ms == 20U &&
               item.runtime.power_state == Axis::PowerState::Running &&
               item.runtime.state ==
                   (position_during_calibration ? Axis::State::Position : requested) &&
@@ -181,6 +175,9 @@ void testFaults()
         const auto out = item.currentTick(input);
         check(!out.enable && !out.wake && !out.feed_guard && (item.runtime.error & error),
               "保护仍须撤销输出并锁存到 axis.runtime.error");
+        check(item.runtime.power_state == Axis::PowerState::Fault &&
+                  item.current_sense.state == CurrentSense::State::Observing,
+              "故障应立即废除电流零偏");
         check(!item.currentTick(input).enable, "故障不能自动恢复");
         item.command.mode = Axis::State::Off;
         item.command.clear_errors = true;
@@ -207,9 +204,31 @@ void testFaults()
     ready(stopped);
     auto input = inputReady();
     stopped.currentTick(input);
+    input.outputs_active = true;
     stopped.stopControl();
-    check(!stopped.currentTick(input).wake && stopped.foc.iq_ref_a == 0,
-          "停止请求应在下一电流拍撤销输出和目标");
+    auto out = stopped.currentTick(input);
+    check(out.wake && !out.enable && stopped.foc.iq_ref_a == 0 &&
+              stopped.runtime.state == Axis::State::Off &&
+              stopped.runtime.drive == Axis::DriveMode::Off &&
+              stopped.runtime.power_state == Axis::PowerState::Ready &&
+              stopped.current_sense.state == CurrentSense::State::Ready,
+          "停止请求应在下一电流拍撤销输出和目标，保留电流零偏");
+    input.outputs_active = false;
+    stopped.command.mode = Axis::State::Current;
+    stopped.controlTick();
+    out = stopped.currentTick(input);
+    check(out.wake && out.enable && !out.start_calibration && out.guard_ms == 20U &&
+              stopped.runtime.power_state == Axis::PowerState::Running,
+          "普通停机后应直接恢复电流环");
+    input.outputs_active = true;
+    stopped.stopControl();
+    stopped.currentTick(input);
+    input.outputs_active = false;
+    stopped.command.clear_errors = true;
+    out = stopped.currentTick(input);
+    check(!out.wake && !out.enable && stopped.runtime.power_state == Axis::PowerState::Off &&
+              stopped.current_sense.state == CurrentSense::State::Observing,
+          "待机时清故障也应关闭驱动并废除零偏");
     Axis timeout;
     timeout.initialize();
     timeout.command.mode = Axis::State::Current;
@@ -239,38 +258,51 @@ void testStopAndRecovery()
     }
     check(item.runtime.oc_recovering, "连续超限应进入恢复等待");
     auto out = item.currentTick(input);
-    check(!out.enable && item.runtime.power_state == Axis::PowerState::Off &&
+    check(out.wake && !out.enable && item.runtime.power_state == Axis::PowerState::Ready &&
+              item.current_sense.state == CurrentSense::State::Ready &&
               item.command.mode == Axis::State::Current,
-          "软过流只停功率，保留等待恢复的控制目标");
+          "软过流应关闭三相输出并保留电流零偏及控制目标");
     input.outputs_active = false;
     for (unsigned i = 0; i < 499U; ++i)
     {
         item.controlTick();
-        item.currentTick(input);
+        out = item.currentTick(input);
     }
-    check(item.runtime.oc_recovering, "100 ms 恢复等待期间不能唤醒");
+    check(item.runtime.oc_recovering && out.wake && !out.enable,
+          "100 ms 恢复等待期间应保持驱动唤醒且三相禁能");
     item.controlTick();
     out = item.currentTick(input);
-    check(!item.runtime.oc_recovering && out.wake && !out.enable &&
-              item.runtime.power_state == Axis::PowerState::Waking,
-          "恢复后先重新零偏标定，不直接重开 PWM");
+    check(!item.runtime.oc_recovering && out.wake && out.enable && !out.start_calibration &&
+              out.guard_ms == 20U && item.runtime.power_state == Axis::PowerState::Running,
+          "软过流等待结束后应直接恢复 PWM");
 
-    Axis zero;
-    ready(zero);
-    input = inputReady();
-    zero.currentTick(input);
-    input.outputs_active = true;
-    zero.config.curr_lim_a = 0;
-    zero.controlTick();
-    out = zero.currentTick(input);
-    check(!out.enable && zero.runtime.error == 0U &&
-              zero.runtime.power_state == Axis::PowerState::Off,
-          "零限流是正常停机，不应制造错误或保留旧电流给定");
-    zero.config.curr_lim_a = .2f;
-    zero.controlTick();
-    input.outputs_active = false;
-    out = zero.currentTick(input);
-    check(out.wake && !out.enable, "解除零限流后仍需先走唤醒和零偏流程");
+    for (bool limit_current : {true, false})
+    {
+        Axis zero;
+        ready(zero);
+        zero.command.mode = limit_current ? Axis::State::Current : Axis::State::Velocity;
+        zero.command.vel_tgt_rad_s = 10;
+        zero.controlTick();
+        input = inputReady();
+        check(zero.currentTick(input).enable, "零限值停机试验应先启动");
+        input.outputs_active = true;
+        auto& limit = limit_current ? zero.config.curr_lim_a : zero.config.vel_lim_rad_s;
+        const float previous_limit = limit;
+        limit = 0;
+        zero.controlTick();
+        out = zero.currentTick(input);
+        check(out.wake && !out.enable && zero.runtime.error == 0U && zero.foc.iq_ref_a == 0 &&
+                  zero.runtime.power_state == Axis::PowerState::Ready &&
+                  zero.current_sense.state == CurrentSense::State::Ready,
+              "零限流或零限速应正常停机并保留电流零偏");
+        limit = previous_limit;
+        zero.controlTick();
+        input.outputs_active = false;
+        out = zero.currentTick(input);
+        check(out.wake && out.enable && !out.start_calibration && out.guard_ms == 20U &&
+                  zero.runtime.power_state == Axis::PowerState::Running,
+              "解除零限值后应直接恢复 PWM");
+    }
 
     Axis invalid;
     ready(invalid);
@@ -362,10 +394,11 @@ void testCurrentPlant(float target)
     check(feeds == 1000U, "30 kHz 下每 30 拍续期一次硬件看门狗");
     item.disarm();
     check(item.foc.iq_ref_a == 0 && item.foc.iq_integral_ == 0 &&
-              item.command.mode == Axis::State::Off,
-          "Flash 停机应清理目标和积分，不丢失编码器标定");
+              item.command.mode == Axis::State::Off && item.runtime.power_state == Axis::PowerState::Off &&
+              item.current_sense.state == CurrentSense::State::Observing,
+          "Flash 停机应清理目标和积分并废除电流零偏");
     check(item.encoder.calibration.status.state == RotorCalibration::State::Ready,
-          "普通停止应保留电角偏置");
+          "Flash 停机应保留电角偏置");
 }
 } // namespace
 int main()

@@ -1,4 +1,4 @@
-#include "debug_link.hpp"
+#include "app.hpp"
 #include <cstdio>
 #include <cstring>
 extern void flash_reset();

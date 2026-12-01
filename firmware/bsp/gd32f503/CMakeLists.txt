@@ -8,7 +8,6 @@ set(LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/linker/gd32f503_app.ld")
 # 使用对象库，确保向量表和弱定义的启动入口进入最终固件。
 add_library(gd32f503_platform OBJECT
     board.cpp
-    serial_port.cpp
     identity.c
     flash_storage.c
     startup_hooks.c
@@ -22,9 +21,11 @@ add_library(gd32f503_platform OBJECT
     "${PERIPH_ROOT}/Source/gd32f50x_gpio.c"
     "${PERIPH_ROOT}/Source/gd32f50x_misc.c"
     "${PERIPH_ROOT}/Source/gd32f50x_adc.c"
+    "${PERIPH_ROOT}/Source/gd32f50x_dma.c"
     "${PERIPH_ROOT}/Source/gd32f50x_timer.c"
     "${PERIPH_ROOT}/Source/gd32f50x_usart.c"
     "${PERIPH_ROOT}/Source/gd32f50x_fmc.c"
+    "${PERIPH_ROOT}/Source/gd32f50x_fwdgt.c"
     "${PERIPH_ROOT}/Source/gd32f50x_exti.c"
     "${PERIPH_ROOT}/Source/gd32f50x_syscfg.c"
     "${PERIPH_ROOT}/Source/gd32f50x_dbg.c"
@@ -43,7 +44,6 @@ target_include_directories(gd32f503_platform
         "${PROJECT_SOURCE_DIR}/firmware/app/config"
         "${PROJECT_SOURCE_DIR}/firmware/app/motor"
         "${PROJECT_SOURCE_DIR}/firmware/app/comm"
-        "${PROJECT_SOURCE_DIR}/firmware/app/debug"
 )
 target_link_libraries(gd32f503_platform PUBLIC firmware_options)
 # 板级比较值提交和关断也位于 30 kHz 路径，Debug 中保留优化。

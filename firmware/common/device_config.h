@@ -55,7 +55,7 @@ bool dev_cfg_write(uint8_t hand);
 #ifdef __cplusplus
 }
 
-#include "controller.hpp"
+#include "motor_core.hpp"
 
 /** @brief 外环增益的掉电保存，不保存控制周期和抗饱和增益。 */
 namespace loop_cfg

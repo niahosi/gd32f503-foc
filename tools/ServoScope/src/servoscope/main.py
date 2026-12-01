@@ -30,7 +30,8 @@ def main() -> int:
                 "channels": len(window.controller.param_manager.channels),
                 "connected": window.controller.is_connected,
                 "mode": int(window.control_panel.current_mode()),
-                "position_only": window.control_panel.combo_mode.count() == 2,
+                "native_modes": window.control_panel.combo_mode.count(),
+                "pos_limit_enabled": window.control_panel.chk_pos_limit.isChecked(),
                 "live_send": window.control_panel.chk_live_send.isChecked(),
                 "jlink_panel": (window.main_tabs.count() == 4 and
                     window.main_tabs.widget(3) is window.programmer_panel),

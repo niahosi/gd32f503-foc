@@ -35,7 +35,7 @@ OF SUCH DAMAGE.
 
 /* External Includes*/
 /* user code [External Includes] begin */
-#include "app.h"
+#include "app.hpp"
 
 /* user code [External Includes] end */
 

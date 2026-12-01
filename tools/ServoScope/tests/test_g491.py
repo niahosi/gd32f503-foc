@@ -33,13 +33,15 @@ def test_request_golden_bytes():
     assert p.encode_param_read(0x41) == bytes.fromhex("55 AA 04 03 31 41 00 01 7A")
     assert p.encode_param_write(0x41, .004)[7:9] == struct.pack("<H", 4000)
     assert p.encode_param_write(0x42, .5)[7:9] == struct.pack("<H", 5000)
-    for mode in (ControlMode.OPEN_LOOP_VOLTAGE, ControlMode.VELOCITY, ControlMode.TORQUE_IQ):
+    assert p.encode_control_target(ControlMode.VELOCITY, -200)[5:9] == struct.pack("<Hh", 0x28, -200)
+    assert p.encode_system_command(SystemCommand.CLEAR_FAULT)[5:9] == struct.pack("<HH", 0x2F, 0)
+    for mode in (ControlMode.OPEN_LOOP_VOLTAGE, ControlMode.TORQUE_IQ):
         with pytest.raises(ValueError): p.encode_control_target(mode, 1)
     for target in (.1, 32768, -32769, float("nan")):
         with pytest.raises(ValueError): p.encode_control_target(ControlMode.POSITION, target)
     for address, value in ((0x41, .04), (0x42, 4), (0x20, 1.1), (0x22, 1801), (0x40, -.1), (0x1A, 2)):
         with pytest.raises(ValueError): p.encode_param_write(address, value)
-    with pytest.raises(ValueError): p.encode_system_command(SystemCommand.CLEAR_FAULT)
+    with pytest.raises(ValueError): p.encode_system_command(SystemCommand.CALIBRATE_MOTOR_ENCODER)
 
 
 def test_split_noise_checksum_id_and_telemetry():

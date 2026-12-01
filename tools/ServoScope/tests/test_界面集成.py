@@ -16,7 +16,11 @@ def test_tabs_focus_capabilities_and_preserved_programmer():
         assert window.main_tabs.count() == 4
         assert window.main_tabs.widget(3) is window.programmer_panel
         assert window.controller.device_id == 99
-        assert window.control_panel.combo_mode.count() == 2
+        assert window.combo_device_id.isEditable()
+        assert window.control_panel.combo_mode.count() == 3
+        assert window.control_panel.chk_pos_limit.isChecked()
+        assert window.controller.clamp_position_target(999.0) == 500.0
+        assert window.controller.clamp_position_target(-50.0) == 0.0
         window.multi_axis_panel._preset([3, 7, 11, 15, 19])
         window._sync_focus_selector()
         window._focus_requested(11)
@@ -33,7 +37,8 @@ def test_tabs_focus_capabilities_and_preserved_programmer():
         window.combo_proto.setCurrentIndex(window.combo_proto.findData("justfloat"))
         assert window.control_panel.combo_mode.count() == 0
         window.combo_proto.setCurrentIndex(window.combo_proto.findData("g491"))
-        assert window.control_panel.combo_mode.count() == 2
+        assert window.control_panel.combo_mode.count() == 3
+        assert window.control_panel.btn_clear_fault.isEnabled()
         assert not window.scope_widget.btn_arm.isEnabled()
         assert len(window.controller.param_manager.params) == 15
     finally:
@@ -53,7 +58,7 @@ def test_smoke_in_separate_process(tmp_path):
     assert result.returncode == 0, result.stderr
     info = json.loads(output.read_text())
     assert not info["connected"] and info["default_device_id"] == 99
-    assert info["position_only"] and not info["live_send"]
+    assert info["native_modes"] == 3 and info["pos_limit_enabled"] and not info["live_send"]
     assert info["parameters"] == 15 and info["channels"] == 8
     assert info["jlink_panel"] and info["multi_axis_panel"] and info["servo_test_panel"]
     assert len(info["main_tabs"]) == 4

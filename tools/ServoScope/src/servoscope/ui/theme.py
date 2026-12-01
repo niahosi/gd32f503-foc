@@ -75,6 +75,61 @@ QFrame#KpiStripFrame {{
 QFrame#Card, QFrame#PanelCard {{
     background-color: {PALETTE["bg_card"]};
     border: 1px solid {PALETTE["border"]};
+    border-radius: 8px;
+}}
+
+QFrame#HeroCard {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #111D2E, stop:1 #161C27);
+    border: 1px solid #263B59;
+    border-radius: 8px;
+}}
+
+QFrame#InfoBanner {{
+    background-color: #131A26;
+    border: 1px solid #223047;
+    border-left: 3px solid {PALETTE["accent_cyan"]};
+    border-radius: 6px;
+}}
+
+QLabel#StepPill {{
+    background-color: {PALETTE["bg_canvas"]};
+    border: 1px solid {PALETTE["border"]};
+    border-radius: 12px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    color: {PALETTE["text_muted"]};
+}}
+QLabel#StepPill[state="active"] {{
+    background-color: #0F2744;
+    border-color: {PALETTE["accent_cyan"]};
+    color: #7DD3FC;
+}}
+QLabel#StepPill[state="done"] {{
+    background-color: #0F291E;
+    border-color: {PALETTE["accent_green"]};
+    color: #34D399;
+}}
+QLabel#StepPill[state="fail"] {{
+    background-color: #2A1215;
+    border-color: {PALETTE["accent_red"]};
+    color: #FCA5A5;
+}}
+
+QProgressBar#UpgradeBar {{
+    background-color: {PALETTE["bg_canvas"]};
+    border: 1px solid {PALETTE["border_strong"]};
+    border-radius: 8px;
+    text-align: center;
+    font-family: {MONO_FONT_STACK};
+    font-size: 12px;
+    font-weight: 700;
+    min-height: 22px;
+}}
+QProgressBar#UpgradeBar::chunk {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #0284C7, stop:1 #38BDF8);
     border-radius: 7px;
 }}
 

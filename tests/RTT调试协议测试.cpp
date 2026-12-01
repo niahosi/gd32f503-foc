@@ -1,4 +1,4 @@
-#include "debug_link.hpp"
+#include "app.hpp"
 #include "device_config.h"
 #include <cstdio>
 #include <cstdlib>

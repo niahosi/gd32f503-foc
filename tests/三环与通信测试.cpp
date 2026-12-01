@@ -1,7 +1,6 @@
 #include "axis.hpp"
 #include "device_config.h"
-#include "legacy_protocol.hpp"
-#include "serial_transport.hpp"
+#include "comm.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -258,22 +257,23 @@ void testG491PositionBehavior()
 {
     reset();
     markReady();
+    axis.config.pos_filter_bw_hz = 0.0f;
     check(axis.trajectory_.config().acc_lim_rad_s2 == 20000.0f &&
               axis.trajectory_.config().jerk_lim_rad_s3 == 250000.0f,
           "S 曲线应沿用 G491 加速度及加加速度");
     axis.command.mode = Axis::State::Position;
     axis.command.pos_tgt_rad = 0.0f;
-    axis.encoder.estimate.pos_rad = -3.0f;
+    axis.encoder.estimate.pos_rad = -4.0f;
     axis.controlTick();
-    // 在终点建立已结束轨迹，单独验证 220:1 的输出端 1 度死区。
+    /// 在终点建立已结束轨迹，验证输出端 1.0° 对应电机轴约 4.4986 rad 的死区。
     axis.trajectory_.reset(0.0f);
     axis.controlTick();
     check(axis.controller.output.vel_ref_rad_s == 0.0f,
-          "距目标 3 rad 应处于 G491 的 3.84 rad 死区内");
-    axis.encoder.estimate.pos_rad = -4.0f;
+          "距目标 4 rad 应处于到位死区内");
+    axis.encoder.estimate.pos_rad = -5.0f;
     axis.controlTick();
     check(axis.controller.output.vel_ref_rad_s > 0.0f,
-          "距目标 4 rad 应退出 G491 内窗口并纠偏");
+          "距目标 5 rad 应退出到位死区并纠偏");
 
     SCurveTrajectory profile;
     profile.initialize({0.0002f, 20000.0f, 250000.0f});
@@ -295,6 +295,7 @@ void testStalledReverseResync()
 {
     reset();
     markReady();
+    axis.config.pos_filter_bw_hz = 0.0f;
     axis.command.mode = Axis::State::Position;
     axis.command.pos_tgt_rad = 2850.0f;
     axis.encoder.estimate.pos_rad = 934.0f;
@@ -329,6 +330,67 @@ void testStalledReverseResync()
               axis.controller.output.vel_ref_rad_s > 0.0f &&
               axis.controller.output.iq_ref_a > 0.0f,
           "负向限位反向首拍必须立刻输出正向控制");
+}
+
+void testPosFilterSmoothingAndStall()
+{
+    reset();
+    markReady();
+    check(axis.config.pos_filter_bw_hz == 4.0f, "默认应启用 4 Hz 二阶临界阻尼位置滤波");
+    axis.command.mode = Axis::State::Position;
+    axis.encoder.estimate.pos_rad = 0.0f;
+    axis.encoder.estimate.vel_rad_s = 0.0f;
+
+    /* 模拟 15 Hz（每 333 拍 ≈ 66.6 ms）阶梯位置流：每步 +10 rad（平均约 150 rad/s）。 */
+    float min_vel_after_warmup = 1e9f;
+    float max_vel_after_warmup = 0.0f;
+    for (unsigned step = 1U; step <= 12U; ++step)
+    {
+        axis.command.pos_tgt_rad = static_cast<float>(step * 10U);
+        for (unsigned tick = 0U; tick < 333U; ++tick)
+        {
+            axis.controlTick();
+            /* 模拟跟随滤波参考，验证滤波速度前馈本身连续不归零。 */
+            axis.encoder.estimate.pos_rad = axis.pos_filter.pos_ref_rad;
+            axis.encoder.estimate.vel_rad_s = axis.pos_filter.vel_ref_rad_s;
+            if (step >= 4U)
+            {
+                min_vel_after_warmup = std::min(min_vel_after_warmup, axis.pos_filter.vel_ref_rad_s);
+                max_vel_after_warmup = std::max(max_vel_after_warmup, axis.pos_filter.vel_ref_rad_s);
+            }
+        }
+    }
+    check(min_vel_after_warmup > 80.0f && max_vel_after_warmup < 240.0f,
+          "15 Hz 阶梯流下二阶位置滤波速度必须连续平滑，不能在台阶间刹停归零");
+
+    /* 模拟顶到限位卡在 934 rad，目标给到 2850 rad：滤波参考必须被钳位，反向首拍立刻负向出力。 */
+    axis.encoder.estimate.pos_rad = 934.0f;
+    axis.encoder.estimate.vel_rad_s = 0.0f;
+    axis.pos_filter.pos_ref_rad = 934.0f;
+    axis.pos_filter.vel_ref_rad_s = 0.0f;
+    axis.command.pos_tgt_rad = 2850.0f;
+    for (unsigned i = 0U; i < 5000U; ++i)
+    {
+        axis.controlTick();
+    }
+    check(axis.pos_filter.pos_ref_rad <= 934.0f + 25.01f,
+          "顶限位时位置滤波参考必须受最大跟随超前钳位，不能空跑飞掉");
+    axis.command.pos_tgt_rad = 0.0f;
+    axis.controlTick();
+    check(axis.pos_filter.pos_ref_rad <= 934.0f &&
+              axis.controller.output.vel_ref_rad_s < 0.0f &&
+              axis.controller.output.iq_ref_a < 0.0f,
+          "位置滤波模式顶限位反向首拍必须立刻输出负向控制");
+
+    /* 高速巡航（1700 rad/s）碰到 +25 rad 跟随超前钳位时，速度前馈必须贴合实际速度而不能跌零急刹。 */
+    axis.encoder.estimate.pos_rad = 500.0f;
+    axis.encoder.estimate.vel_rad_s = 1700.0f;
+    axis.pos_filter.pos_ref_rad = 524.9f;
+    axis.pos_filter.vel_ref_rad_s = 1750.0f;
+    axis.command.pos_tgt_rad = 900.0f;
+    axis.controlTick();
+    check(axis.pos_filter.vel_ref_rad_s >= 1699.0f,
+          "高速巡航触发跟随钳位时速度前馈不得清零导致速度深坑");
 }
 
 void testOuterPlant(Axis::State mode)
@@ -367,6 +429,28 @@ void testOuterPlant(Axis::State mode)
               "位置三环应进入按实际减速比计算的到位保持窗口");
     }
 }
+void testSerialClearFault()
+{
+    flash_reset();
+    reset();
+    LegacyProtocol protocol(axis);
+    protocol.reset({3, 3, 80, 60, 1000, 800, 1800});
+    uint8_t out[128];
+    auto send = [&](const std::vector<uint8_t>& in) {
+        return protocol.process(in.data(), in.size(), out);
+    };
+    axis.command.mode = Axis::State::Position;
+    axis.trip(Axis::Overcurrent);
+    check(send(frame(0x30)) == 20 && (out[18] & 0x04U) != 0U, "硬过流锁存时状态帧应上报 bit2");
+    check(send(frame(0x32, {0x2F, 0, 0, 0})) == 20, "串口写 0x2F=0 应正常应答");
+    check(axis.command.mode == Axis::State::Off && axis.command.clear_errors,
+          "串口写 0x2F=0 应停机并置位底层清故障请求");
+    axis.currentTick({1U, 0U, true, false, false, false});
+    check(axis.runtime.error == 0U && axis.runtime.power_state == Axis::PowerState::Off &&
+              !axis.command.clear_errors,
+          "清故障请求执行后应解除锁存并回到 Off 状态");
+    check(send(frame(0x30)) == 20 && out[18] == 0U, "清故障后状态帧故障码应归零");
+}
 } // namespace
 int main()
 {
@@ -377,6 +461,8 @@ int main()
     testReferences();
     testG491PositionBehavior();
     testStalledReverseResync();
+    testPosFilterSmoothingAndStall();
+    testSerialClearFault();
     testOuterPlant(Axis::State::Velocity);
     testOuterPlant(Axis::State::Position);
     std::puts("三环与通信测试通过：速度跟踪、位置保持、G474 字节布局及 Flash 参数。");

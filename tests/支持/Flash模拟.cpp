@@ -58,8 +58,8 @@ extern "C" bool flash_storage_program(uint32_t address, const void *data, uint32
         uint32_t previous, value;
         std::memcpy(&previous, out + i, 4);
         std::memcpy(&value, in + i, 4);
-        /* F503 手册：未擦除地址只允许写全零，不能任意重复编程。 */
-        if (previous != 0xFFFFFFFFU && value != 0U)
+        /* GD32F503 FMC 禁止对未擦除（非 0xFFFFFFFF）字直接编程。 */
+        if (previous != 0xFFFFFFFFU)
         {
             return false;
         }

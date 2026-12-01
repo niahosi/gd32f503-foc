@@ -1,4 +1,4 @@
-#include "trajectory.hpp"
+#include "axis.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

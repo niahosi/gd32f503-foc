@@ -1,6 +1,6 @@
 #include "axis.hpp"
-#include "motor_config.hpp"
-#include "platform_api.hpp"
+#include "motor_core.hpp"
+#include "app.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -12,8 +12,10 @@ void Axis::initialize(uint16_t initial_count)
     estimate = {};
     runtime = {};
     pos_hold = {};
+    pos_filter = {};
     foc = {};
-    encoder.initialize({0.0002f, 1000.0f, 4096U, 3U}, initial_count);
+    /* PLL 带宽 500 rad/s：抑制低速 5 kHz 编码器脉冲量化毛刺，同时保持足够速度环相位裕量。 */
+    encoder.initialize({0.0002f, 500.0f, 4096U, 3U}, initial_count);
     current_sense.initialize(adc_config::hardware);
     controller.initialize({0.0002f, 15.0f, 0.0025f, 0.05f, 20.0f});
     trajectory_.initialize({0.0002f, 20000.0f, 250000.0f});
@@ -49,6 +51,7 @@ void Axis::disarm()
     controller.output = {};
     trajectory_.invalidate();
     pos_hold = {};
+    pos_filter = {};
     runtime.drive = DriveMode::Off;
     if (runtime.power_state != PowerState::Fault)
     {
@@ -67,6 +70,7 @@ void Axis::trip(uint32_t reason)
     runtime.state = State::Fault;
     runtime.drive = DriveMode::Off;
     encoder.calibration.cancel();
+    current_sense.invalidateCalibration();
     pending_command_ = PowerCommand::None;
     reference_enabled_ = false;
     published_iq_ = 0.0f;
@@ -105,6 +109,7 @@ void Axis::controlTick()
         controller.reset();
         trajectory_.invalidate();
         pos_hold = {};
+        pos_filter = {};
         velocity_ramp_ref_ = estimate.vel_est_rad_s;
         last_mode_ = mode;
     }
@@ -127,6 +132,8 @@ void Axis::controlTick()
                        std::isfinite(config.hold_enter_deg) && config.hold_enter_deg > 0 &&
                        std::isfinite(config.hold_exit_deg) &&
                        config.hold_exit_deg > config.hold_enter_deg &&
+                       std::isfinite(config.pos_filter_bw_hz) &&
+                       config.pos_filter_bw_hz >= 0.0f && config.pos_filter_bw_hz <= 200.0f &&
                        (mode == State::Current || mode == State::Velocity ||
                         mode == State::Position || mode == State::Calibrating);
     const bool gains_valid =
@@ -205,6 +212,7 @@ void Axis::controlTick()
             controller.reset();
             trajectory_.invalidate();
             pos_hold = {};
+            pos_filter = {};
             publish(PowerCommand::Stop, 0, false, epoch);
             return;
         }
@@ -240,48 +248,135 @@ void Axis::controlTick()
     if (mode == State::Position)
     {
         input.mode = Controller::Mode::Position;
-        if (!trajectory_.state().initialized)
-        {
-            trajectory_.reset(estimate.pos_est_rad);
-        }
         const float target = command.pos_tgt_rad;
-        if (target != trajectory_.state().pos_tgt_rad)
+        const float bw_hz = config.pos_filter_bw_hz;
+        bool ref_settled = false;
+        if (bw_hz > 0.0f)
         {
-            const float follow_err = trajectory_.state().pos_ref_rad - estimate.pos_est_rad;
-            const bool stalled_reverse =
-                std::abs(follow_err) > 20.0f &&
-                follow_err * (estimate.pos_est_rad - target) > 0.0f;
-            if (pos_hold.phase == PositionHold::Phase::Holding)
+            /* 二阶临界阻尼位置滤波（ODrive POS_FILTER 思路）：平滑低频阶梯位置流，不强制在中间点刹停。 */
+            if (trajectory_.state().initialized)
             {
-                controller.vel_integ_a = pos_hold.run_integ_a;
+                trajectory_.invalidate();
+            }
+            if (!pos_filter.initialized)
+            {
+                pos_filter = {estimate.pos_est_rad, 0.0f, 0.0f, target, true, false};
+            }
+            if (target != pos_filter.last_tgt_rad)
+            {
+                const float follow_err = pos_filter.pos_ref_rad - estimate.pos_est_rad;
+                const bool stalled_reverse =
+                    std::abs(follow_err) > 20.0f &&
+                    follow_err * (estimate.pos_est_rad - target) > 0.0f;
+                if (pos_hold.phase == PositionHold::Phase::Holding)
+                {
+                    controller.vel_integ_a = pos_hold.run_integ_a;
+                    pos_filter.pos_ref_rad = estimate.pos_est_rad;
+                    pos_filter.vel_ref_rad_s = 0.0f;
+                }
+                else if (stalled_reverse)
+                {
+                    /* 顶限位或抓握受阻时反向新目标立即从实际位置起步并清堵转积分。 */
+                    pos_filter.pos_ref_rad = estimate.pos_est_rad;
+                    pos_filter.vel_ref_rad_s = 0.0f;
+                    controller.reset();
+                }
+                pos_hold = {};
+                pos_filter.last_tgt_rad = target;
+            }
+            constexpr float two_pi = 6.28318530717958647692f;
+            const float wn = two_pi * bw_hz;
+            const float kp = wn * wn;
+            const float kd = 2.0f * wn;
+            const float dt = controller.cfg.dt;
+            const float acc_lim = trajectory_.config().acc_lim_rad_s2;
+            const float acc_raw = kp * (target - pos_filter.pos_ref_rad) - kd * pos_filter.vel_ref_rad_s;
+            pos_filter.acc_ref_rad_s2 = std::clamp(acc_raw, -acc_lim, acc_lim);
+            pos_filter.vel_ref_rad_s = std::clamp(
+                pos_filter.vel_ref_rad_s + pos_filter.acc_ref_rad_s2 * dt,
+                -input.vel_lim_rad_s, input.vel_lim_rad_s);
+            pos_filter.pos_ref_rad += pos_filter.vel_ref_rad_s * dt;
+            /* 钳位最大跟随超前量，防止顶限位或抓握受阻时滤波参考继续跑飞。
+             * 碰钳位时将速度前馈限制到实际速度而非硬清零，避免高速巡航时误触发急刹深坑。 */
+            constexpr float max_follow_lead_rad = 25.0f;
+            const float min_ref = estimate.pos_est_rad - max_follow_lead_rad;
+            const float max_ref = estimate.pos_est_rad + max_follow_lead_rad;
+            if (pos_filter.pos_ref_rad > max_ref)
+            {
+                pos_filter.pos_ref_rad = max_ref;
+                const float max_vel = std::max(0.0f, estimate.vel_est_rad_s);
+                if (pos_filter.vel_ref_rad_s > max_vel)
+                {
+                    pos_filter.vel_ref_rad_s = max_vel;
+                }
+            }
+            else if (pos_filter.pos_ref_rad < min_ref)
+            {
+                pos_filter.pos_ref_rad = min_ref;
+                const float min_vel = std::min(0.0f, estimate.vel_est_rad_s);
+                if (pos_filter.vel_ref_rad_s < min_vel)
+                {
+                    pos_filter.vel_ref_rad_s = min_vel;
+                }
+            }
+            pos_filter.settled =
+                std::abs(target - pos_filter.pos_ref_rad) <= 0.5f &&
+                std::abs(pos_filter.vel_ref_rad_s) <= 5.0f;
+            input.pos_ref_rad = pos_filter.pos_ref_rad;
+            input.vel_ff_rad_s = pos_filter.vel_ref_rad_s;
+            ref_settled = pos_filter.settled;
+        }
+        else
+        {
+            if (pos_filter.initialized)
+            {
+                pos_filter = {};
+            }
+            if (!trajectory_.state().initialized)
+            {
                 trajectory_.reset(estimate.pos_est_rad);
             }
-            else if (stalled_reverse)
+            if (target != trajectory_.state().pos_tgt_rad)
             {
-                /* 顶限位或抓握受阻导致轨迹参考跑飞时，反向新目标从当前位置立即重规划并清堵转积分。 */
-                trajectory_.reset(estimate.pos_est_rad);
-                controller.reset();
+                const float follow_err = trajectory_.state().pos_ref_rad - estimate.pos_est_rad;
+                const bool stalled_reverse =
+                    std::abs(follow_err) > 20.0f &&
+                    follow_err * (estimate.pos_est_rad - target) > 0.0f;
+                if (pos_hold.phase == PositionHold::Phase::Holding)
+                {
+                    controller.vel_integ_a = pos_hold.run_integ_a;
+                    trajectory_.reset(estimate.pos_est_rad);
+                }
+                else if (stalled_reverse)
+                {
+                    /* 顶限位或抓握受阻导致轨迹参考跑飞时，反向新目标从当前位置立即重规划并清堵转积分。 */
+                    trajectory_.reset(estimate.pos_est_rad);
+                    controller.reset();
+                }
+                pos_hold = {};
             }
-            pos_hold = {};
+            SCurveTrajectory::Reference ref{};
+            if (!trajectory_.update(target, input.vel_lim_rad_s, ref))
+            {
+                trip(ControllerFault);
+                stopControl();
+                publish(PowerCommand::Stop, 0, false, epoch);
+                return;
+            }
+            input.pos_ref_rad = ref.pos_ref_rad;
+            input.vel_ff_rad_s = ref.vel_ref_rad_s;
+            ref_settled = trajectory_.state().settled;
         }
-        SCurveTrajectory::Reference ref{};
-        if (!trajectory_.update(target, input.vel_lim_rad_s, ref))
-        {
-            trip(ControllerFault);
-            stopControl();
-            publish(PowerCommand::Stop, 0, false, epoch);
-            return;
-        }
-        input.pos_ref_rad = ref.pos_ref_rad;
-        input.vel_ff_rad_s = ref.vel_ref_rad_s;
-        /* 与原 G491 使用同一电机及传动：输出端角度按 220:1 换算为电机轴弧度。 */
-        const float enter = config.hold_enter_deg * 220.0f * (3.14159265358979323846f / 180.0f);
-        const float exit = config.hold_exit_deg * 220.0f * (3.14159265358979323846f / 180.0f);
+        /// 输出端角度按实际总减速比换算为电机轴弧度，行星箱 4356/169 乘以蜗轮蜗杆 10:1。
+        constexpr float total_reduction = 257.75148f;
+        constexpr float motor_rad_per_output_deg = total_reduction * (3.14159265358979323846f / 180.0f);
+        const float enter = config.hold_enter_deg * motor_rad_per_output_deg;
+        const float exit = config.hold_exit_deg * motor_rad_per_output_deg;
         const float error = std::abs(target - estimate.pos_est_rad);
-        input.pos_deadband_rad = trajectory_.state().settled ? enter : 0;
+        input.pos_deadband_rad = ref_settled ? enter : 0;
         input.hold = pos_hold.phase == PositionHold::Phase::Holding ? Controller::Hold::Active
                                                                     : Controller::Hold::Off;
-        if (!trajectory_.state().settled || error >= exit)
+        if (!ref_settled || error >= exit)
         {
             if (pos_hold.phase == PositionHold::Phase::Holding)
             {
@@ -322,17 +417,29 @@ void Axis::controlTick()
 Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
 {
     ControlOutput output;
-    const auto stop = [&]() {
+    const auto stop = [&](bool allow_awake) {
+        const auto power_state = runtime.power_state;
+        const bool keep_awake =
+            allow_awake && current_sense.state == CurrentSense::State::Ready &&
+            (power_state == PowerState::Ready || power_state == PowerState::Running ||
+             power_state == PowerState::EncoderCalibration);
+        if (keep_awake && input.driver_fault)
+        {
+            trip(Driver);
+            return ControlOutput{};
+        }
         encoder.calibration.cancel();
-        current_sense.invalidateCalibration();
         foc.reset(0.0f);
         runtime.drive = DriveMode::Off;
-        if (runtime.power_state != PowerState::Fault)
+        runtime.state = State::Off;
+        runtime.power_state = keep_awake ? PowerState::Ready : PowerState::Off;
+        if (!keep_awake)
         {
-            runtime.power_state = PowerState::Off;
-            runtime.state = State::Off;
+            current_sense.invalidateCalibration();
         }
-        return ControlOutput{};
+        ControlOutput stopped;
+        stopped.wake = keep_awake;
+        return stopped;
     };
     if (command.clear_errors)
     {
@@ -343,9 +450,7 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
             runtime.error = runtime.pwm_error = 0U;
             runtime.oc_recovering = false;
             runtime.oc_ticks = 0U;
-            runtime.power_state = PowerState::Off;
-            runtime.state = State::Off;
-            return stop();
+            return stop(false);
         }
     }
     if (runtime.power_state == PowerState::Fault)
@@ -359,7 +464,7 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
     {
         if (runtime.power_state != PowerState::Off)
         {
-            return stop();
+            return stop(true);
         }
         runtime.state = State::Off;
         runtime.drive = DriveMode::Off;
@@ -520,7 +625,7 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
             }
             if (encoder.calibration.status.state == RotorCalibration::State::Ready)
             {
-                return stop();
+                return stop(true);
             }
             foc.setPhase(encoder.calibration.status.phase);
             id = encoder.calibration.status.current_a;
@@ -530,7 +635,7 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
         {
             if (!reference_enabled_)
             {
-                return stop();
+                return stop(true);
             }
             foc.setPhase(encoder.calibration.phase(input.encoder_count));
         }
@@ -546,7 +651,10 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
             output.feed_guard = true;
         }
     }
-    runtime.state = runtime.power_state == PowerState::Running ? mode : State::Calibrating;
+    if (runtime.power_state != PowerState::Ready)
+    {
+        runtime.state = runtime.power_state == PowerState::Running ? mode : State::Calibrating;
+    }
     runtime.drive =
         runtime.power_state == PowerState::Running
             ? DriveMode::Encoder
@@ -554,4 +662,162 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
                                                                      : DriveMode::Off);
     output.wake = true;
     return output;
+}
+
+void SCurveTrajectory::initialize(const Config& cfg)
+{
+    cfg_ = cfg;
+    config_valid_ = cfg_.dt_s > 0.0f && cfg_.acc_lim_rad_s2 > 0.0f && cfg_.jerk_lim_rad_s3 > 0.0f;
+    if (config_valid_)
+    {
+        const float raw_n = cfg_.acc_lim_rad_s2 / (cfg_.jerk_lim_rad_s3 * cfg_.dt_s);
+        const float rounded = raw_n >= 1.0f ? std::round(raw_n) : 1.0f;
+        window_n_ = static_cast<unsigned int>(clamp(rounded, 1.0f, static_cast<float>(max_fir_samples)));
+    }
+    else
+    {
+        window_n_ = 1U;
+    }
+    invalidate();
+}
+
+void SCurveTrajectory::reset(float pos_rad)
+{
+    state_ = {pos_rad, 0.0f, 0.0f, pos_rad, 0.0f, 0.0f, true, true};
+    fir_origin_ = pos_rad;
+    trap_pos_rad_ = pos_rad;
+    trap_vel_rad_s_ = 0.0f;
+    fir_pos_sum_ = 0.0;
+    fir_vel_sum_ = 0.0;
+    fir_idx_ = 0U;
+    settled_ticks_ = window_n_;
+    for (unsigned int i = 0U; i < window_n_; ++i)
+    {
+        fir_pos_buf_[i] = 0.0f;
+        fir_vel_buf_[i] = 0.0f;
+    }
+}
+
+void SCurveTrajectory::invalidate()
+{
+    state_ = {};
+    fir_origin_ = 0.0f;
+    trap_pos_rad_ = 0.0f;
+    trap_vel_rad_s_ = 0.0f;
+    fir_pos_sum_ = 0.0;
+    fir_vel_sum_ = 0.0;
+    fir_idx_ = 0U;
+    settled_ticks_ = 0U;
+}
+
+bool SCurveTrajectory::update(float pos_tgt_rad, float vel_lim_rad_s, Reference& ref)
+{
+    if (!config_valid_ || !state_.initialized || !std::isfinite(pos_tgt_rad) ||
+        !std::isfinite(vel_lim_rad_s) || vel_lim_rad_s <= 0.0f)
+    {
+        ref = {state_.pos_ref_rad, 0.0f, 0.0f};
+        return false;
+    }
+
+    const float dt = cfg_.dt_s;
+    const float a_max = cfg_.acc_lim_rad_s2;
+    const float dv_max = a_max * dt;
+
+    /* 1. 离散时间最优梯形速度规划（每拍 O(1)，天然支持中途改目标与反向，零超调）。 */
+    const float dist = pos_tgt_rad - trap_pos_rad_;
+    const float abs_dist = std::abs(dist);
+    bool trap_settled = false;
+    if (abs_dist <= 0.5f * a_max * dt * dt && std::abs(trap_vel_rad_s_) <= dv_max)
+    {
+        trap_pos_rad_ = pos_tgt_rad;
+        trap_vel_rad_s_ = 0.0f;
+        trap_settled = true;
+    }
+    else
+    {
+        const float v_safe = std::max(0.0f, std::sqrt(dv_max * dv_max + 2.0f * a_max * abs_dist) - dv_max);
+        const float dir = dist >= 0.0f ? 1.0f : -1.0f;
+        const float v_des = dir * std::min(vel_lim_rad_s, v_safe);
+        const float v_next = clamp(v_des, trap_vel_rad_s_ - dv_max, trap_vel_rad_s_ + dv_max);
+        const float step = 0.5f * (trap_vel_rad_s_ + v_next) * dt;
+        if (std::abs(v_next) <= dv_max && std::abs(step) >= abs_dist && step * dist > 0.0f)
+        {
+            trap_pos_rad_ = pos_tgt_rad;
+            trap_vel_rad_s_ = 0.0f;
+            trap_settled = true;
+        }
+        else
+        {
+            trap_pos_rad_ += step;
+            trap_vel_rad_s_ = v_next;
+        }
+    }
+
+    /* 2. FIR 滑动平均滤波：位置/速度同步滑窗，直接解析得出无微分噪声的加速度。 */
+    const float rel_pos = trap_pos_rad_ - fir_origin_;
+    const float old_pos = fir_pos_buf_[fir_idx_];
+    const float old_vel = fir_vel_buf_[fir_idx_];
+    fir_pos_sum_ += static_cast<double>(rel_pos) - static_cast<double>(old_pos);
+    fir_vel_sum_ += static_cast<double>(trap_vel_rad_s_) - static_cast<double>(old_vel);
+    fir_pos_buf_[fir_idx_] = rel_pos;
+    fir_vel_buf_[fir_idx_] = trap_vel_rad_s_;
+    if (++fir_idx_ >= window_n_)
+    {
+        fir_idx_ = 0U;
+    }
+
+    state_.pos_tgt_rad = pos_tgt_rad;
+    if (trap_settled)
+    {
+        if (settled_ticks_ < window_n_)
+        {
+            ++settled_ticks_;
+        }
+    }
+    else
+    {
+        settled_ticks_ = 0U;
+    }
+
+    if (settled_ticks_ >= window_n_)
+    {
+        /* 整个 FIR 窗口已全部被目标值填满：精确锁定终点，消除任何浮点累加尾差。 */
+        fir_pos_sum_ = static_cast<double>(rel_pos) * static_cast<double>(window_n_);
+        fir_vel_sum_ = 0.0;
+        state_.pos_ref_rad = pos_tgt_rad;
+        state_.vel_ref_rad_s = 0.0f;
+        state_.acc_ref_rad_s2 = 0.0f;
+        state_.settled = true;
+    }
+    else
+    {
+        const double inv_n = 1.0 / static_cast<double>(window_n_);
+        state_.pos_ref_rad = fir_origin_ + static_cast<float>(fir_pos_sum_ * inv_n);
+        state_.vel_ref_rad_s = static_cast<float>(fir_vel_sum_ * inv_n);
+        state_.acc_ref_rad_s2 =
+            (trap_vel_rad_s_ - old_vel) / (static_cast<float>(window_n_) * dt);
+        state_.elapsed_s += dt;
+        state_.settled = false;
+    }
+
+    ref = {state_.pos_ref_rad, state_.vel_ref_rad_s, state_.acc_ref_rad_s2};
+    return true;
+}
+
+const SCurveTrajectory::State& SCurveTrajectory::state() const
+{
+    return state_;
+}
+
+float SCurveTrajectory::clamp(float value, float minimum, float maximum)
+{
+    if (value < minimum)
+    {
+        return minimum;
+    }
+    if (value > maximum)
+    {
+        return maximum;
+    }
+    return value;
 }

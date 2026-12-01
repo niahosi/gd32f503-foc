@@ -40,6 +40,7 @@ void OnProjectLoad (void) {
   Watch.Add ("axis.foc.limited");
   Watch.Add ("axis.controller");
   Watch.Add ("axis.pos_hold");
+  Watch.Add ("axis.pos_filter");
   Watch.Add ("axis.trap_traj");
   Watch.Add ("axis.current_sense.measurement");
   Watch.Add ("uart_debug");

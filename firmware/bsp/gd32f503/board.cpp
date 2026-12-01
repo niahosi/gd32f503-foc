@@ -1,7 +1,9 @@
 #include "board.h"
-#include "app.h"
-#include "motor_config.hpp"
+#include "app.hpp"
+#include "motor_core.hpp"
+#include "comm.hpp"
 #include <cmath>
+#include <cstring>
 
 namespace
 {
@@ -27,6 +29,19 @@ void init()
     timer_disable(TIMER0);
 }
 
+void startWatchdog()
+{
+    /* 调试器暂停内核时冻结看门狗，避免单步或断点触发误复位。 */
+    dbg_periph_enable(DBG_FWDGT_HOLD);
+    rcu_osci_on(RCU_IRC40K);
+    while (rcu_osci_stab_wait(RCU_IRC40K) != SUCCESS)
+    {
+    }
+    /* IRC40K 标称 40 kHz，64 分频得 625 Hz，重载值 312 对应约 500 ms 超时。 */
+    fwdgt_config(312U, FWDGT_PSC_DIV64);
+    fwdgt_enable();
+}
+
 void startEncoderObservation(uint32_t update_hz)
 {
     /* 调试暂停时停止编码器计数和观测时基，避免恢复后按一个周期处理长时间位移。 */
@@ -38,8 +53,8 @@ void startEncoderObservation(uint32_t update_hz)
     timer_parameter_struct parameter;
     timer_struct_para_init(&parameter);
 
-    /* APB1 定时器时钟为 126 MHz，TIMER3 经 126 分频得到 1 MHz。 */
-    parameter.prescaler = 125U;
+    /* APB1 定时器时钟为 252 MHz，TIMER3 经 252 分频得到 1 MHz。 */
+    parameter.prescaler = 251U;
     parameter.period = 1000000U / update_hz - 1U;
     timer_init(TIMER3, &parameter);
     timer_interrupt_flag_clear(TIMER3, TIMER_INT_FLAG_UP);
@@ -58,7 +73,7 @@ bool startSynchronizedSampling()
     const uint32_t apb2_clock = rcu_clock_freq_get(CK_APB2);
     const uint32_t ahb_clock = rcu_clock_freq_get(CK_AHB);
     const uint32_t timer_clock = apb2_clock == ahb_clock ? apb2_clock : 2U * apb2_clock;
-    if (timer_clock != pwm_config::timer_clock_hz || rcu_clock_freq_get(CK_APB1) != 63000000U ||
+    if (timer_clock != pwm_config::timer_clock_hz || rcu_clock_freq_get(CK_APB1) != 126000000U ||
         TIMER_CAR(TIMER0) != pwm_config::period_ticks || TIMER_PSC(TIMER0) != 0U ||
         (TIMER_CTL0(TIMER0) & TIMER_CTL0_CAM) != TIMER_COUNTER_CENTER_BOTH)
     {
@@ -98,8 +113,8 @@ bool startSynchronizedSampling()
     timer_deinit(TIMER4);
     timer_parameter_struct guard;
     timer_struct_para_init(&guard);
-    /* APB1 定时器时钟为 126 MHz，TIMER4 经 12600 分频得到 10 kHz。 */
-    guard.prescaler = 12599U;
+    /* APB1 定时器时钟为 252 MHz，TIMER4 经 25200 分频得到 10 kHz。 */
+    guard.prescaler = 25199U;
     guard.period = 11U;
     timer_init(TIMER4, &guard);
     timer_single_pulse_mode_config(TIMER4, TIMER_SP_MODE_SINGLE);
@@ -170,12 +185,16 @@ bool startSynchronizedSampling()
     return true;
 }
 
-void stopPower()
+void disablePowerOutputs()
 {
-    /* 先切断主输出和 EN，再休眠；保持采样定时器运行以便诊断。 */
     TIMER_CCHP0(TIMER0) &= ~TIMER_CCHP0_POEN;
     TIMER_CHBRKCTL(TIMER0) &= ~phase_gate_mask;
     gpio_bit_reset(PWM_EN_E0_GPIO_PORT, PWM_EN_E0_PIN);
+}
+
+void stopPower()
+{
+    disablePowerOutputs();
     gpio_bit_reset(SLEEP_EN_B14_GPIO_PORT, SLEEP_EN_B14_PIN);
 }
 
@@ -337,4 +356,233 @@ void UsageFault_Handler(void)
     app_fault_stop();
     while (1) {}
 }
+}
+
+SerialDebug serial_debug[2];
+namespace
+{
+constexpr uint32_t rx_size = 1024U;
+constexpr uint32_t rx_mask = rx_size - 1U;
+
+struct PortHw
+{
+    uint32_t usart;
+    uint32_t tx_gpio;
+    uint32_t tx_pin;
+    dma_channel_enum rx_ch;
+    dma_channel_enum tx_ch;
+    uint32_t rx_req;
+    uint32_t tx_req;
+    IRQn_Type irqn;
+    uint8_t irq_prio;
+};
+
+constexpr PortHw port_hw[2] = {
+    {USART1, GPIOA, GPIO_PIN_2, DMA_CH2, DMA_CH3, DMA_REQUEST_USART1_RX, DMA_REQUEST_USART1_TX, USART1_IRQn, 3U},
+    {USART2, GPIOB, GPIO_PIN_10, DMA_CH0, DMA_CH1, DMA_REQUEST_USART2_RX, DMA_REQUEST_USART2_TX, USART2_IRQn, 2U},
+};
+
+struct Port
+{
+    uint8_t rx[rx_size]{}, tx[128]{};
+    volatile uint16_t head{}, tail{}, length{};
+    volatile bool busy{};
+};
+Port ports[2];
+
+/** @brief 发送期间使用推挽输出，空闲时切回开漏，由上拉维持高电平。 */
+void transmitGate(unsigned port, bool active)
+{
+    const auto &hw = port_hw[port];
+    gpio_output_options_set(hw.tx_gpio, active ? GPIO_OTYPE_PP : GPIO_OTYPE_OD, GPIO_OSPEED_LEVEL3, hw.tx_pin);
+}
+
+/** @brief 初始化指定串口的 DMA 收发通道（RX 循环缓冲 + TX 单次发送）。 */
+void initPortDma(unsigned n)
+{
+    const auto &hw = port_hw[n];
+    auto &p = ports[n];
+    dma_deinit(DMA0, hw.rx_ch);
+    dma_deinit(DMA0, hw.tx_ch);
+
+    dma_parameter_struct config;
+    dma_struct_para_init(&config);
+    config.periph_addr = reinterpret_cast<uint32_t>(&USART_DATA(hw.usart));
+    config.periph_width = DMA_PERIPHERAL_WIDTH_8BIT;
+    config.memory_width = DMA_MEMORY_WIDTH_8BIT;
+    config.memory_inc = DMA_MEMORY_INCREASE_ENABLE;
+    config.request = hw.rx_req;
+    config.memory_addr = reinterpret_cast<uint32_t>(p.rx);
+    config.number = rx_size;
+    config.direction = DMA_PERIPHERAL_TO_MEMORY;
+    config.circular_mode = DMA_CIRCULAR_MODE_ENABLE;
+    dma_init(DMA0, hw.rx_ch, &config);
+
+    config.request = hw.tx_req;
+    config.memory_addr = reinterpret_cast<uint32_t>(p.tx);
+    config.number = 0U;
+    config.direction = DMA_MEMORY_TO_PERIPHERAL;
+    config.circular_mode = DMA_CIRCULAR_MODE_DISABLE;
+    dma_init(DMA0, hw.tx_ch, &config);
+    usart_dma_transmit_config(hw.usart, USART_DENT_ENABLE);
+}
+
+/** @brief 同步指定串口的 DMA 循环接收写入位置，溢出时移过最旧的未读数据。 */
+void syncPortRx(unsigned n)
+{
+    const auto &hw = port_hw[n];
+    auto &p = ports[n];
+    auto &debug = serial_debug[n];
+    uint32_t remaining = dma_transfer_number_get(DMA0, hw.rx_ch);
+    const bool wrapped = dma_flag_get(DMA0, hw.rx_ch, DMA_FLAG_FTF) == SET;
+    if (wrapped)
+    {
+        /** @note 重新读取计数，涵盖首次读取与完成标志置位之间发生的回卷。 */
+        remaining = dma_transfer_number_get(DMA0, hw.rx_ch);
+        dma_flag_clear(DMA0, hw.rx_ch, DMA_FLAG_FTF);
+    }
+    const uint32_t head = (rx_size - remaining) & rx_mask;
+    const uint32_t distance = rx_size + head - p.head;
+    const uint32_t received = wrapped ? distance : (distance & rx_mask);
+    const uint32_t pending = ((rx_size + p.head - p.tail) & rx_mask) + received;
+    if (pending > rx_mask)
+    {
+        const uint32_t dropped = pending - rx_mask;
+        p.tail = (p.tail + dropped) & rx_mask;
+        debug.rx_overflow += dropped;
+    }
+    debug.rx_bytes += received;
+    __DMB();
+    p.head = head;
+}
+
+/** @brief 统一处理 USART1 / USART2 的空闲、接收错误和发送完成中断。 */
+void handleDmaUsartIrq(unsigned n)
+{
+    const auto &hw = port_hw[n];
+    const uint32_t flags = USART_STAT0(hw.usart);
+    const uint32_t errors = flags & (USART_STAT0_ORERR | USART_STAT0_FERR | USART_STAT0_NERR);
+    if (errors || (flags & USART_STAT0_IDLEF))
+    {
+        /** @note 读取 STAT0 后读取 DATA，清除空闲及接收错误标志。 */
+        (void)USART_DATA(hw.usart);
+    }
+    if (errors)
+    {
+        ++serial_debug[n].rx_errors;
+    }
+    if (flags & USART_STAT0_IDLEF)
+    {
+        syncPortRx(n);
+    }
+    if ((USART_CTL0(hw.usart) & USART_CTL0_TCIE) && (USART_STAT0(hw.usart) & USART_STAT0_TC))
+    {
+        usart_interrupt_disable(hw.usart, USART_INT_TC);
+        dma_channel_disable(DMA0, hw.tx_ch);
+        transmitGate(n, false);
+        ports[n].busy = false;
+        ++serial_debug[n].tx_done;
+    }
+}
+
+/** @brief 从接收队列取出一个字节。 */
+bool readBufferedByte(Port &p, uint8_t *byte)
+{
+    if (p.tail == p.head)
+    {
+        return false;
+    }
+    *byte = p.rx[p.tail];
+    __DMB();
+    p.tail = (p.tail + 1U) & rx_mask;
+    return true;
+}
+} // namespace
+
+extern "C" void USART1_IRQHandler()
+{
+    handleDmaUsartIrq(0U);
+}
+
+extern "C" void USART2_IRQHandler()
+{
+    handleDmaUsartIrq(1U);
+}
+
+extern "C" void serial_port_init()
+{
+    rcu_periph_clock_enable(RCU_DMA0);
+    rcu_periph_clock_enable(RCU_DMAMUX);
+
+    for (unsigned n = 0U; n < 2U; ++n)
+    {
+        const auto &hw = port_hw[n];
+        transmitGate(n, false);
+        usart_interrupt_disable(hw.usart, USART_INT_RBNE);
+        initPortDma(n);
+        if (serial_config::receiveEnabled(n))
+        {
+            dma_channel_enable(DMA0, hw.rx_ch);
+            usart_dma_receive_config(hw.usart, USART_DENR_ENABLE);
+            usart_receive_config(hw.usart, USART_RECEIVE_ENABLE);
+            usart_interrupt_enable(hw.usart, USART_INT_IDLE);
+            usart_interrupt_enable(hw.usart, USART_INT_ERR);
+        }
+        else
+        {
+            usart_interrupt_disable(hw.usart, USART_INT_IDLE);
+            usart_interrupt_disable(hw.usart, USART_INT_ERR);
+            usart_dma_receive_config(hw.usart, USART_DENR_DISABLE);
+            usart_receive_config(hw.usart, USART_RECEIVE_DISABLE);
+        }
+        nvic_irq_enable(hw.irqn, hw.irq_prio, 0U);
+    }
+}
+
+extern "C" bool serial_port_read(unsigned n, uint8_t *byte)
+{
+    if (n >= 2U || !serial_config::receiveEnabled(n))
+    {
+        return false;
+    }
+    auto &p = ports[n];
+    /** @note 同步和取字节期间防止空闲中断更新队列的读写位置。 */
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    syncPortRx(n);
+    const bool received = readBufferedByte(p, byte);
+    __set_PRIMASK(mask);
+    return received;
+}
+
+extern "C" bool serial_port_busy(unsigned n)
+{
+    return n < 2U && ports[n].busy;
+}
+
+extern "C" bool serial_port_send(unsigned n, const uint8_t *data, uint16_t length)
+{
+    if (n >= 2U)
+    {
+        return false;
+    }
+    const auto &hw = port_hw[n];
+    auto &p = ports[n];
+    if (length == 0U || length > 128U || p.busy)
+    {
+        ++serial_debug[n].tx_busy;
+        return false;
+    }
+    std::memcpy(p.tx, data, length);
+    p.length = length;
+    p.busy = true;
+    transmitGate(n, true);
+    usart_flag_clear(hw.usart, USART_FLAG_TC);
+    dma_flag_clear(DMA0, hw.tx_ch, DMA_FLAG_GIF);
+    dma_transfer_number_config(DMA0, hw.tx_ch, length);
+    __DMB();
+    dma_channel_enable(DMA0, hw.tx_ch);
+    usart_interrupt_enable(hw.usart, USART_INT_TC);
+    ++serial_debug[n].tx_frames;
+    return true;
 }

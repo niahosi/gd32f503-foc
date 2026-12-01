@@ -1,4 +1,4 @@
-#include "trajectory.hpp"
+#include "../../firmware/app/motor/axis.hpp"
 
 void SCurveTrajectory::initialize(const Config& cfg)
 {

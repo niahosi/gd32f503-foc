@@ -15,13 +15,13 @@ class G491Protocol(BaseProtocol):
 
     name = "O30i G491 / F503（原生串口）"
     capabilities = ProtocolCapabilities(
-        supported_modes=frozenset({ControlMode.DISABLED, ControlMode.POSITION}),
-        supports_save_flash=True, supports_zero_position=True,
+        supported_modes=frozenset({ControlMode.DISABLED, ControlMode.POSITION, ControlMode.VELOCITY}),
+        supports_save_flash=True, supports_zero_position=True, supports_clear_fault=True,
     )
     # 地址对应固件 Register；数值除以比例后才是界面物理单位。
     scales = {0x20: 1000, 0x40: 100, 0x41: 1_000_000, 0x42: 10_000}
-    writable = {0x18, 0x19, 0x1A, 0x20, 0x21, 0x22, 0x29, 0x40, 0x41, 0x42}
-    readable = writable | {0x16, 0x1B, 0x2A, 0x2B, 0x2F}
+    writable = {0x18, 0x19, 0x1A, 0x20, 0x21, 0x22, 0x25, 0x28, 0x29, 0x2F, 0x40, 0x41, 0x42}
+    readable = writable | {0x16, 0x1B, 0x2A, 0x2B}
 
     def __init__(self, device_id: int = 3, active_ids: set[int] | None = None) -> None:
         super().__init__()
@@ -70,8 +70,12 @@ class G491Protocol(BaseProtocol):
     def encode_control_target(self, mode: ControlMode, target: float, device_id: int | None = None) -> bytes:
         if mode == ControlMode.DISABLED:
             return self.encode_system_command(SystemCommand.ESTOP_DISABLE, device_id=device_id)
+        if mode == ControlMode.VELOCITY:
+            if not math.isfinite(target) or not -1800 <= target <= 1800 or target != round(target):
+                raise ValueError("原生速度目标必须为 -1800～1800 的整数电机轴 rad/s。")
+            return self.encode_param_write(0x28, target, device_id)
         if mode != ControlMode.POSITION:
-            raise ValueError("当前固件串口仅接通位置控制；速度、电流和电压模式请使用 Ozone。")
+            raise ValueError("当前固件串口仅接通位置与速度控制；电流和电压模式请使用 RTT / Ozone。")
         if not math.isfinite(target) or not -32768 <= target <= 32767 or target != round(target):
             raise ValueError("原生位置目标必须为 -32768～32767 的整数电机轴 rad。")
         return self.encode_param_write(0x29, target, device_id)
@@ -84,9 +88,11 @@ class G491Protocol(BaseProtocol):
             if device_id not in self._resume_current_ma:
                 raise ValueError("尚未读取到有效运行限流；请先读取参数并显式设置非零电流上限。")
             return self.encode_param_write(0x20, self._resume_current_ma[device_id] / 1000, device_id)
+        if cmd == SystemCommand.CLEAR_FAULT:
+            return self.encode_param_write(0x2F, 0, device_id)
         if cmd == SystemCommand.SAVE_TO_FLASH:
             return self.packet(0x32, struct.pack("<Hh", 0x43, 1), device_id)
-        raise ValueError("当前原生协议没有该命令；清故障请在 Ozone 停机后设置 clear_errors。")
+        raise ValueError("当前原生协议不支持该系统命令。")
 
     def encode_param_read(self, param_id: int, device_id: int | None = None) -> bytes:
         if param_id not in self.readable:
@@ -102,6 +108,10 @@ class G491Protocol(BaseProtocol):
             raise ValueError(f"该参数的分辨率为 {1 / scale:g}")
         if param_id == 0x29:
             valid = -32768 <= raw <= 32767
+        elif param_id == 0x28:
+            valid = -1800 <= raw <= 1800
+        elif param_id == 0x25:
+            valid = raw in (0, 2)
         elif param_id == 0x20:
             valid = 0 <= raw <= 1000
         elif param_id == 0x22:

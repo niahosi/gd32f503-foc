@@ -1,8 +1,7 @@
 #ifndef O30I_BOARD_H
 #define O30I_BOARD_H
 
-#include "current_sense.hpp"
-#include "foc.hpp"
+#include "motor_core.hpp"
 #include "gd32f50x_init.h"
 
 namespace board
@@ -44,6 +43,9 @@ inline AdcSample readAdcSample()
              adc_latch_data_read(ADC0, ADC_LATCH_DATA_1)},
             adc_latch_data_read(ADC0, ADC_LATCH_DATA_3)};
 }
+/** @brief 关闭三相功率输出，保持驱动唤醒状态和同步采样。 */
+void disablePowerOutputs();
+/** @brief 关闭三相功率输出并使驱动休眠。 */
 void stopPower();
 bool wakeDriver(uint32_t offset_ticks, uint32_t &error);
 bool enablePower(uint32_t duration_ms);
@@ -51,6 +53,13 @@ bool feedPowerGuard();
 bool powerActive();
 bool commitPwm(const PwmDuty &duty, uint32_t offset_ticks, uint32_t &error);
 bool testHardwareStop();
+/** @brief 启动独立看门狗（约 500 ms 超时，调试暂停时自动冻结）。 */
+void startWatchdog();
+/** @brief 喂独立看门狗。 */
+inline void feedWatchdog()
+{
+    fwdgt_counter_reload();
+}
 } // namespace board
 
 #endif

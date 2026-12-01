@@ -1,4 +1,4 @@
-#include "encoder.hpp"
+#include "motor_core.hpp"
 
 #include <cmath>
 #include <cstdio>

@@ -133,6 +133,9 @@ class ServoController:
         self._hand_acknowledged = False
         self._hand_broadcast = False
         self._native_poll_paused = False
+        self.pos_limit_enabled: bool = False
+        self.pos_limit_min: float = 0.0
+        self.pos_limit_max: float = 500.0
 
     @property
     def state_lock(self):
@@ -701,10 +704,34 @@ class ServoController:
         if self._encode_send(self.protocol.encode_system_command, SystemCommand.SAVE_TO_FLASH):
             self._push_log("INFO", "已请求保存位置P、速度PI到Flash；电流PI和轨迹参数目前只保留在RAM")
 
+    def set_position_limits(self, enabled: bool, min_rad: float, max_rad: float) -> None:
+        """配置单轴位置指令软限位（所有手动下发与波形激励均受此约束）。"""
+        lo, hi = (min_rad, max_rad) if min_rad <= max_rad else (max_rad, min_rad)
+        self.pos_limit_enabled = bool(enabled)
+        self.pos_limit_min = float(lo)
+        self.pos_limit_max = float(hi)
+
+    def clamp_position_target(self, target: float) -> float:
+        if not self.pos_limit_enabled:
+            return target
+        return max(self.pos_limit_min, min(self.pos_limit_max, target))
+
     def set_control_target(self, mode: ControlMode, target: float, device_id: int | None = None) -> bool:
         if self._hand_restart_required and mode != ControlMode.DISABLED:
             self._push_log("WARN", "手别已请求修改，请复位电机并按新 ID 重新连接后再发送位置。")
             return False
+        if mode == ControlMode.POSITION and self.pos_limit_enabled:
+            clamped = self.clamp_position_target(target)
+            if isinstance(self.protocol, G491Protocol):
+                clamped = float(round(clamped))
+            if clamped != target:
+                self._push_log(
+                    "WARN",
+                    f"位置目标 {target:g} 超出软限位 [{self.pos_limit_min:g}, {self.pos_limit_max:g}]，已限幅为 {clamped:g}",
+                )
+            target = clamped
+        if isinstance(self.protocol, G491Protocol) and mode == ControlMode.VELOCITY:
+            self._axis_send(self.protocol.encode_param_write, 0x25, 2, device_id=device_id)
         if self._axis_send(self.protocol.encode_control_target, mode, target, device_id=device_id):
             self._current_mode = mode
             self._current_target = float(target)

@@ -1,6 +1,6 @@
 #include "axis.hpp"
 #include "device_config.h"
-#include "legacy_protocol.hpp"
+#include "comm.hpp"
 #include <cstdio>
 #include <cstring>
 #include <vector>

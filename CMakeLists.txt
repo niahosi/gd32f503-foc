@@ -35,28 +35,16 @@ add_subdirectory(firmware/bsp/gd32f503)
 add_executable(${PROJECT_NAME}
     firmware/app/main/main.c
     firmware/app/main/app.cpp
-    firmware/app/main/device_config.cpp
-    firmware/app/motor/encoder.cpp
-    firmware/app/motor/current_sense.cpp
-    firmware/app/motor/foc.cpp
+    firmware/app/motor/motor_core.cpp
     firmware/app/motor/axis.cpp
-    firmware/app/motor/controller.cpp
-    firmware/app/motor/trajectory.cpp
-    firmware/app/comm/legacy_protocol.cpp
-    firmware/app/comm/uart.cpp
-    firmware/app/debug/debug_link.cpp
+    firmware/app/comm/comm.cpp
     third_party/SEGGER_RTT/SEGGER_RTT.c
 )
 # 30 kHz 路径在 Debug 中也优化，保留调试信息；避免软件浮点辅助与状态机挤占采样窗口。
 set_source_files_properties(
-    firmware/app/debug/debug_link.cpp
     firmware/app/main/app.cpp
-    firmware/app/motor/current_sense.cpp
-    firmware/app/motor/foc.cpp
-    firmware/app/motor/encoder.cpp
+    firmware/app/motor/motor_core.cpp
     firmware/app/motor/axis.cpp
-    firmware/app/motor/controller.cpp
-    firmware/app/motor/trajectory.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -65,7 +53,6 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     firmware/app/config
     firmware/app/motor
     firmware/app/comm
-    firmware/app/debug
     third_party/SEGGER_RTT
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE gd32f503_platform m)

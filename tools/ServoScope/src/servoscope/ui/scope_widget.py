@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import math
+import os
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -56,17 +57,19 @@ def _style_plot_item(
         plot_item.setLabel("bottom", "时间", units="s", color="#8B98AB")
     else:
         plot_item.showAxis("bottom", False)
-    plot_item.showGrid(x=True, y=True, alpha=0.18)
+    plot_item.showGrid(x=True, y=True, alpha=0.22)
     plot_item.setClipToView(True)
-    plot_item.setDownsampling(auto=True, mode="peak")
+    plot_item.setDownsampling(auto=False)
     vb = plot_item.getViewBox()
     if vb is not None:
         vb.setBackgroundColor("#0B0F17")
+        vb.setMouseEnabled(x=True, y=True)
     for axis_name in ("left", "bottom"):
         ax = plot_item.getAxis(axis_name)
         if ax is not None:
-            ax.setPen(pg.mkPen("#242E40"))
-            ax.setTextPen(pg.mkPen("#8B98AB"))
+            ax.setPen(pg.mkPen("#2C3950"))
+            ax.setTextPen(pg.mkPen("#94A3B8"))
+            ax.setStyle(tickLength=-6)
 
 
 class FFTDialog(QDialog):
@@ -154,7 +157,9 @@ class TriggerCaptureDialog(QDialog):
 
 
 class ScopeWidget(QWidget):
-    """Logic 2 dark precision + ODrive 3-rail synchronized split oscilloscope."""
+    """高精度硬件加速三环分轨/叠加示波器，支持自由缩放、框选放大、悬停读数与独立弹出窗口。"""
+
+    detach_toggled = Signal(bool)
 
     def __init__(self, controller: ServoController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -163,6 +168,9 @@ class ScopeWidget(QWidget):
             self.channels: list[ChannelConfig] = list(controller.param_manager.channels)
         self._paused = False
         self._offline_mode = False
+        self._manual_view = False
+        self._show_points = False
+        self._detached = False
         self._offline_ts = np.empty(0, dtype=np.float64)
         self._offline_data = np.empty((len(self.channels), 0), dtype=np.float32)
         self._last_ts = np.empty(0, dtype=np.float64)
@@ -171,7 +179,20 @@ class ScopeWidget(QWidget):
         self._tri_mode = True
         self._syncing_cursors = False
 
-        pg.setConfigOptions(antialias=False, background="#0A0D12", foreground="#8B98AB")
+        # 启用高画质抗锯齿；仅在非无头环境且具备 PyOpenGL 时启用 OpenGL，避免缺失依赖导致空白画布
+        import importlib.util
+
+        use_gl = (
+            os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
+            and importlib.util.find_spec("OpenGL") is not None
+        )
+        pg.setConfigOptions(
+            antialias=True,
+            useOpenGL=use_gl,
+            enableExperimental=use_gl,
+            background="#0A0D12",
+            foreground="#94A3B8",
+        )
         self._build_ui()
         self.set_track("tri")
 
@@ -232,8 +253,26 @@ class ScopeWidget(QWidget):
         self.chk_auto_y.setChecked(True)
         self.chk_auto_y.toggled.connect(self._on_auto_y_toggled)
 
+        self.btn_rect_zoom = QPushButton("框选放大")
+        self.btn_rect_zoom.setCheckable(True)
+        self.btn_rect_zoom.setToolTip("开启后左键拉矩形框精准局部放大；关闭时左键拖动画布、滚轮缩放")
+        self.btn_rect_zoom.toggled.connect(self._on_rect_zoom_toggled)
+
+        self.btn_reset_view = QPushButton("重置视图")
+        self.btn_reset_view.setToolTip("恢复实时 X/Y 自动跟随与完整视野（手动放缩后点此复位）")
+        self.btn_reset_view.clicked.connect(self.reset_view)
+
+        self.chk_points = QCheckBox("采样点")
+        self.chk_points.setToolTip("在曲线上显示每个真实采样点，局部放大核对毛刺与阶跃细节")
+        self.chk_points.toggled.connect(self._on_points_toggled)
+
         self.chk_cursors = QCheckBox("游标")
         self.chk_cursors.toggled.connect(self._on_cursors_toggled)
+
+        self.btn_detach = QPushButton("⤢ 独立窗口")
+        self.btn_detach.setObjectName("primaryBtn")
+        self.btn_detach.setToolTip("将示波器弹出为可最大化/拖到副屏的独立大窗口")
+        self.btn_detach.clicked.connect(self._on_detach_clicked)
 
         self.btn_trig_toggle = QPushButton("触发录波 ▾")
         self.btn_trig_toggle.setCheckable(True)
@@ -259,6 +298,9 @@ class ScopeWidget(QWidget):
         bar1.addWidget(QLabel("窗:"))
         bar1.addWidget(self.combo_window)
         bar1.addWidget(self.chk_auto_y)
+        bar1.addWidget(self.btn_rect_zoom)
+        bar1.addWidget(self.btn_reset_view)
+        bar1.addWidget(self.chk_points)
         bar1.addWidget(self.chk_cursors)
         bar1.addStretch(1)
         bar1.addWidget(self.btn_trig_toggle)
@@ -266,6 +308,7 @@ class ScopeWidget(QWidget):
         bar1.addWidget(btn_fft)
         bar1.addWidget(btn_export)
         bar1.addWidget(btn_load)
+        bar1.addWidget(self.btn_detach)
         root.addWidget(bar_frame)
 
         # --- Toolbar Row 2: Collapsible Trigger Scope Drawer ---
@@ -321,7 +364,14 @@ class ScopeWidget(QWidget):
         bar2.addStretch(1)
         root.addWidget(self._trig_frame)
 
-        # --- Cursor Measurement Readout Strip ---
+        # --- Hover Crosshair & Cursor Measurement Readout Strip ---
+        self.lbl_hover = QLabel("悬停读数：将鼠标移至波形上查看精确时刻与各通道数值 · 滚轮缩放 / 框选局部放大")
+        self.lbl_hover.setObjectName("badge")
+        self.lbl_hover.setStyleSheet(
+            'font-family: "JetBrains Mono", Consolas, monospace; font-size: 11px; color: #94A3B8;'
+        )
+        root.addWidget(self.lbl_hover)
+
         self.lbl_cursor = QLabel("游标未启用")
         self.lbl_cursor.setObjectName("badge")
         self.lbl_cursor.setVisible(False)
@@ -360,9 +410,12 @@ class ScopeWidget(QWidget):
                         width=1.5 if is_ref else 2.0,
                         style=Qt.PenStyle.DashLine if is_ref else Qt.PenStyle.SolidLine,
                     )
-                    curve = p.plot(pen=pen, name=ch.name, clipToView=True, autoDownsample=True)
+                    curve = p.plot(pen=pen, name=ch.name, clipToView=True, autoDownsample=False)
                     curve.setVisible(ch.visible)
                     self._tri_curves[idx] = curve
+            vb = p.getViewBox()
+            if vb is not None:
+                vb.sigRangeChangedManually.connect(self._on_manual_zoom_pan)
             c_pen1 = pg.mkPen("#F59E0B", width=1.2, style=Qt.PenStyle.DashLine)
             c_pen2 = pg.mkPen("#EC4899", width=1.2, style=Qt.PenStyle.DashLine)
             vc1 = pg.InfiniteLine(angle=90, movable=True, pen=c_pen1)
@@ -380,6 +433,8 @@ class ScopeWidget(QWidget):
         self.plot = pg.PlotWidget()
         _style_plot_item(self.plot.getPlotItem(), title="全部通道叠加", left_label="数值", show_bottom=True)
         self.plot.enableAutoRange(axis="y", enable=True)
+        if self.plot.getViewBox() is not None:
+            self.plot.getViewBox().sigRangeChangedManually.connect(self._on_manual_zoom_pan)
 
         self.curves: list[pg.PlotDataItem] = []
         self._ch_checks: list[QCheckBox] = []
@@ -403,7 +458,7 @@ class ScopeWidget(QWidget):
                 width=1.5 if is_ref else 1.8,
                 style=Qt.PenStyle.DashLine if is_ref else Qt.PenStyle.SolidLine,
             )
-            curve = self.plot.plot(pen=pen, name=ch.name, clipToView=True, autoDownsample=True)
+            curve = self.plot.plot(pen=pen, name=ch.name, clipToView=True, autoDownsample=False)
             curve.setVisible(ch.visible)
             self.curves.append(curve)
 
@@ -461,6 +516,21 @@ class ScopeWidget(QWidget):
 
         self._plot_stack.addWidget(self._tri_glw)
         self._plot_stack.addWidget(self.plot)
+
+        # 实时悬停十字准星（轻量化淡色虚线）
+        hover_pen = pg.mkPen("#475569", width=1.0, style=Qt.PenStyle.DotLine)
+        self._hover_v_single = pg.InfiniteLine(angle=90, movable=False, pen=hover_pen)
+        self._hover_v_single.setVisible(False)
+        self.plot.addItem(self._hover_v_single, ignoreBounds=True)
+        self._hover_v_tri: list[pg.InfiniteLine] = []
+        for p in self._tri_plots:
+            line = pg.InfiniteLine(angle=90, movable=False, pen=hover_pen)
+            line.setVisible(False)
+            p.addItem(line, ignoreBounds=True)
+            self._hover_v_tri.append(line)
+
+        self._tri_glw.scene().sigMouseMoved.connect(self._on_mouse_moved_tri)
+        self.plot.scene().sigMouseMoved.connect(self._on_mouse_moved_single)
 
         body.addWidget(self._plot_stack, 1)
         body.addWidget(legend_frame)
@@ -521,7 +591,121 @@ class ScopeWidget(QWidget):
             self._offline_mode = False
         self.btn_pause.setText("继续" if checked else "暂停")
 
+    def _all_viewboxes(self) -> list[pg.ViewBox]:
+        vbs: list[pg.ViewBox] = []
+        if self.plot.getViewBox() is not None:
+            vbs.append(self.plot.getViewBox())
+        for p in self._tri_plots:
+            vb = p.getViewBox()
+            if vb is not None:
+                vbs.append(vb)
+        return vbs
+
+    def _on_manual_zoom_pan(self, *_args) -> None:
+        """用户一旦滚轮缩放或拖拽/框选，立即锁定手动视野，防止实时刷新把视图拉回。"""
+        if not self._manual_view:
+            self._manual_view = True
+            for vb in self._all_viewboxes():
+                vb.enableAutoRange(x=False, y=False)
+            self.btn_reset_view.setText("恢复跟随")
+            self.btn_reset_view.setObjectName("warnBtn")
+            self.btn_reset_view.style().unpolish(self.btn_reset_view)
+            self.btn_reset_view.style().polish(self.btn_reset_view)
+
+    def reset_view(self) -> None:
+        """一键恢复 X 实时滚动与 Y 自动量程（退出手动放缩锁定）。"""
+        self._manual_view = False
+        auto_y = self.chk_auto_y.isChecked()
+        for vb in self._all_viewboxes():
+            vb.enableAutoRange(x=True, y=auto_y)
+        self.btn_reset_view.setText("重置视图")
+        self.btn_reset_view.setObjectName("")
+        self.btn_reset_view.style().unpolish(self.btn_reset_view)
+        self.btn_reset_view.style().polish(self.btn_reset_view)
+        if self._last_ts.size > 0:
+            self.plot.autoRange()
+            for p in self._tri_plots:
+                p.autoRange()
+
+    def _on_rect_zoom_toggled(self, checked: bool) -> None:
+        mode = pg.ViewBox.RectMode if checked else pg.ViewBox.PanMode
+        for vb in self._all_viewboxes():
+            vb.setMouseMode(mode)
+
+    def _on_points_toggled(self, checked: bool) -> None:
+        self._show_points = checked
+        sym = "o" if checked else None
+        for idx, curve in enumerate(self.curves):
+            color = self.channels[idx].color if idx < len(self.channels) else "#38BDF8"
+            curve.setSymbol(sym)
+            if checked:
+                curve.setSymbolSize(4)
+                curve.setSymbolBrush(color)
+                curve.setSymbolPen(None)
+        for idx, curve in self._tri_curves.items():
+            color = self.channels[idx].color if idx < len(self.channels) else "#38BDF8"
+            curve.setSymbol(sym)
+            if checked:
+                curve.setSymbolSize(4)
+                curve.setSymbolBrush(color)
+                curve.setSymbolPen(None)
+
+    def _on_detach_clicked(self) -> None:
+        self.detach_toggled.emit(not self._detached)
+
+    def set_detached_state(self, detached: bool) -> None:
+        self._detached = detached
+        self.btn_detach.setText("⤡ 停靠回主窗" if detached else "⤢ 独立窗口")
+
+    def _update_hover_readout(self, t_val: float) -> None:
+        if self._last_ts.size == 0:
+            return
+        idx = int(np.searchsorted(self._last_ts, t_val))
+        idx = max(0, min(self._last_ts.size - 1, idx))
+        actual_t = float(self._last_ts[idx])
+        parts = [f"t = {actual_t:.4f} s"]
+        for ch_idx, ch in enumerate(self.channels):
+            if ch_idx >= self._last_data.shape[0]:
+                break
+            visible = (
+                self._tri_curves[ch_idx].isVisible()
+                if self._tri_mode and ch_idx in self._tri_curves
+                else self.curves[ch_idx].isVisible()
+            )
+            if not visible:
+                continue
+            val = float(self._last_data[ch_idx, idx])
+            if math.isfinite(val):
+                parts.append(f"{ch.name}: {val:.4f}")
+        self.lbl_hover.setText("  |  ".join(parts))
+
+    def _on_mouse_moved_tri(self, pos) -> None:
+        if not self._tri_mode or self._last_ts.size == 0:
+            return
+        for p in self._tri_plots:
+            vb = p.getViewBox()
+            if vb is not None and p.sceneBoundingRect().contains(pos):
+                t_val = float(vb.mapSceneToView(pos).x())
+                for line in self._hover_v_tri:
+                    line.setPos(t_val)
+                    line.setVisible(True)
+                self._update_hover_readout(t_val)
+                return
+
+    def _on_mouse_moved_single(self, pos) -> None:
+        if self._tri_mode or self._last_ts.size == 0:
+            return
+        vb = self.plot.getViewBox()
+        if vb is not None and self.plot.sceneBoundingRect().contains(pos):
+            t_val = float(vb.mapSceneToView(pos).x())
+            self._hover_v_single.setPos(t_val)
+            self._hover_v_single.setVisible(True)
+            self._update_hover_readout(t_val)
+
     def _on_auto_y_toggled(self, checked: bool) -> None:
+        if checked and self._manual_view:
+            self.reset_view()
+            return
         self.plot.enableAutoRange(axis="y", enable=checked)
         for p in self._tri_plots:
             p.enableAutoRange(axis="y", enable=checked)

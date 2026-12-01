@@ -110,7 +110,7 @@ void msd_clock_init(void)
     while (rcu_osci_stab_wait(RCU_HXTAL) != SUCCESS);
 
     rcu_ahb_clock_config(RCU_AHB_CKSYS_DIV4);
-    rcu_apb1_clock_config(RCU_APB1_CKAHB_DIV4);
+    rcu_apb1_clock_config(RCU_APB1_CKAHB_DIV2);
     rcu_apb2_clock_config(RCU_APB2_CKAHB_DIV1);
 
     rcu_prediv0_config(RCU_PREDIV0_DIV2);
@@ -448,13 +448,13 @@ void msd_timer2_init(void)
     timer2_ic_parameter.icpolarity = TIMER_IC_POLARITY_RISING;
     timer2_ic_parameter.icselection = TIMER_IC_SELECTION_DIRECTTI;
     timer2_ic_parameter.icprescaler = TIMER_IC_PSC_DIV1;
-    timer2_ic_parameter.icfilter = 4;
+    timer2_ic_parameter.icfilter = 6;
     timer_input_capture_config(TIMER2, TIMER_CH_0, &timer2_ic_parameter);
 
     timer2_ic_parameter.icpolarity = TIMER_IC_POLARITY_RISING;
     timer2_ic_parameter.icselection = TIMER_IC_SELECTION_DIRECTTI;
     timer2_ic_parameter.icprescaler = TIMER_IC_PSC_DIV1;
-    timer2_ic_parameter.icfilter = 4;
+    timer2_ic_parameter.icfilter = 6;
     timer_input_capture_config(TIMER2, TIMER_CH_1, &timer2_ic_parameter);
 
     timer_decoder_disconnection_detection_config(TIMER2, DISABLE);
@@ -504,7 +504,7 @@ void msd_usart1_init(void)
     gpio_output_options_set(DEBUG_TX_A2_GPIO_PORT, GPIO_OTYPE_OD, GPIO_OSPEED_LEVEL3, DEBUG_TX_A2_PIN);
 
     gpio_af_set(DEBUG_RX_A3_GPIO_PORT, GPIO_AF_0, DEBUG_RX_A3_PIN);
-    gpio_mode_set(DEBUG_RX_A3_GPIO_PORT, GPIO_MODE_AF, GPIO_PUPD_NONE, DEBUG_RX_A3_PIN);
+    gpio_mode_set(DEBUG_RX_A3_GPIO_PORT, GPIO_MODE_AF, GPIO_PUPD_PULLUP, DEBUG_RX_A3_PIN);
     gpio_output_options_set(DEBUG_RX_A3_GPIO_PORT, GPIO_OTYPE_PP, GPIO_OSPEED_LEVEL3, DEBUG_RX_A3_PIN);
 
     usart_baudrate_set(USART1, 921600);
@@ -522,9 +522,10 @@ void msd_usart1_init(void)
     usart_enable(USART1);
 
     /* user code [usart1_init local 1] begin */
-    /* 空闲释放 TX；重新生成代码后仍保持共享调试总线无争用。 */
+    /* 空闲释放 TX 并保持 RX 内部上拉；重新生成代码后仍防总线争用与悬空误触发。 */
     gpio_mode_set(DEBUG_TX_A2_GPIO_PORT, GPIO_MODE_AF, GPIO_PUPD_PULLUP, DEBUG_TX_A2_PIN);
     gpio_output_options_set(DEBUG_TX_A2_GPIO_PORT, GPIO_OTYPE_OD, GPIO_OSPEED_LEVEL3, DEBUG_TX_A2_PIN);
+    gpio_mode_set(DEBUG_RX_A3_GPIO_PORT, GPIO_MODE_AF, GPIO_PUPD_PULLUP, DEBUG_RX_A3_PIN);
 
     /* user code [usart1_init local 1] end */
 }
@@ -568,7 +569,7 @@ void msd_usart2_init(void)
     gpio_output_options_set(HOST_TX_B10_GPIO_PORT, GPIO_OTYPE_OD, GPIO_OSPEED_LEVEL3, HOST_TX_B10_PIN);
 
     gpio_af_set(HOST_RX_B11_GPIO_PORT, GPIO_AF_1, HOST_RX_B11_PIN);
-    gpio_mode_set(HOST_RX_B11_GPIO_PORT, GPIO_MODE_AF, GPIO_PUPD_NONE, HOST_RX_B11_PIN);
+    gpio_mode_set(HOST_RX_B11_GPIO_PORT, GPIO_MODE_AF, GPIO_PUPD_PULLUP, HOST_RX_B11_PIN);
     gpio_output_options_set(HOST_RX_B11_GPIO_PORT, GPIO_OTYPE_PP, GPIO_OSPEED_LEVEL3, HOST_RX_B11_PIN);
 
     usart_baudrate_set(USART2, 921600);
@@ -586,9 +587,10 @@ void msd_usart2_init(void)
     usart_enable(USART2);
 
     /* user code [usart2_init local 1] begin */
-    /* 空闲释放 TX；重新生成代码后仍保持共享调试总线无争用。 */
+    /* 空闲释放 TX 并保持 RX 内部上拉；重新生成代码后仍防总线争用与悬空误触发。 */
     gpio_mode_set(HOST_TX_B10_GPIO_PORT, GPIO_MODE_AF, GPIO_PUPD_PULLUP, HOST_TX_B10_PIN);
     gpio_output_options_set(HOST_TX_B10_GPIO_PORT, GPIO_OTYPE_OD, GPIO_OSPEED_LEVEL3, HOST_TX_B10_PIN);
+    gpio_mode_set(HOST_RX_B11_GPIO_PORT, GPIO_MODE_AF, GPIO_PUPD_PULLUP, HOST_RX_B11_PIN);
 
     /* user code [usart2_init local 1] end */
 }

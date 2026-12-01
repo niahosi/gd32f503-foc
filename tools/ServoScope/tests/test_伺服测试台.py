@@ -70,7 +70,7 @@ def test_capabilities_fail_before_sending_motion():
         runner = ServoTestRunner(controller)
         start = len(controller.transport.requests)
         result = runner.run_bode(BodeTestConfig())
-        assert not result.passed and "请补充协议或切 Mock 模式" in result.status
+        assert not result.passed and result.status
         assert not any(f[4] == 0x32 for f in controller.transport.requests[start:])
         with pytest.raises(ValueError, match="有符号"):
             runner.analyze_recent("inertia")

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import math
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QCloseEvent, QIntValidator
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -40,6 +40,83 @@ from .servo_test_panel import ServoTestPanel
 from .terminal_panel import TerminalPanel
 
 
+class _EditableIdCombo(QComboBox):
+    """可下拉选择也可手动输入设备 ID（1～254）的顶部栏组合框。"""
+
+    valueChanged = Signal(int)
+
+    def __init__(self, initial: int = 99, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.setFixedWidth(92)
+        self._value = initial
+        edit = self.lineEdit()
+        if edit is not None:
+            edit.setValidator(QIntValidator(1, 254, self))
+            edit.setPlaceholderText("ID 1~254")
+            edit.editingFinished.connect(self._commit_text)
+        self.set_choices([3, 7, 11, 15, 19, 99], current=initial)
+        self.activated.connect(self._on_activated)
+
+    def set_choices(self, ids: list[int], *, current: int | None = None, online: bool = False) -> None:
+        target = self._value if current is None else current
+        items = list(dict.fromkeys([*ids, target]))
+        self.blockSignals(True)
+        self.clear()
+        suffix = " (在线)" if online else ""
+        for dev in items:
+            self.addItem(f"{dev}{suffix}", dev)
+        idx = self.findData(target)
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+        else:
+            self.setEditText(str(target))
+        self._value = target
+        self.blockSignals(False)
+
+    def value(self) -> int:
+        return self._value
+
+    def setValue(self, val: int) -> None:
+        val = max(1, min(254, int(val)))
+        changed = val != self._value
+        self._value = val
+        self.blockSignals(True)
+        idx = self.findData(val)
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+        else:
+            self.setEditText(str(val))
+        self.blockSignals(False)
+        if changed:
+            self.valueChanged.emit(val)
+
+    def _on_activated(self, index: int) -> None:
+        data = self.itemData(index)
+        if data is not None:
+            self.setValue(int(data))
+
+    def _commit_text(self) -> None:
+        raw = self.currentText().split()[0].strip()
+        if raw.isdigit():
+            self.setValue(int(raw))
+
+
+class _DetachedScopeWindow(QMainWindow):
+    """独立弹出的高精度示波器大窗口；关闭时自动无损停靠回主窗口。"""
+
+    def __init__(self, on_dock) -> None:
+        super().__init__()
+        self._on_dock = on_dock
+        self.setWindowTitle("ServoScope — 独立高精度示波器（空格急停有效）")
+        self.resize(1440, 860)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._on_dock()
+        super().closeEvent(event)
+
+
 class MainWindow(QMainWindow):
     """ServoScope Main Window — Logic 2 dark instrument shell + ODrive 3-rail workbench."""
 
@@ -53,6 +130,7 @@ class MainWindow(QMainWindow):
         )
         self.controller.set_protocol("g491")
         self._fault_blink = False
+        self._detached_scope_win: _DetachedScopeWindow | None = None
         self._build_ui()
         self._refresh_ports()
 
@@ -112,16 +190,19 @@ class MainWindow(QMainWindow):
             self.combo_proto.addItem({"g491": "G491/F503 原生串口", "f503_rtt": "F503 单轴 RTT 调试", "default_binary": "通用模型协议（演示，非F503）", "justfloat": "浮点推流（只读）"}.get(key, protocol.name), key)
         self.combo_proto.currentIndexChanged.connect(self._on_protocol_changed)
 
-        self.spin_device_id = QSpinBox()
-        self.spin_device_id.setRange(1, 254)
-        self.spin_device_id.setValue(99)
-        self.spin_device_id.setFixedWidth(62)
+        self.combo_device_id = _EditableIdCombo(99)
+        self.spin_device_id = self.combo_device_id
+        self.combo_device_id.setToolTip("可直接下拉选择已扫描到的在线电机 ID，也可手动输入 1～254 回车切换")
         self.controller.device_id = 99
-        self.spin_device_id.valueChanged.connect(self._device_id_changed)
+        self.combo_device_id.valueChanged.connect(self._device_id_changed)
 
         self.btn_connect = QPushButton("连接串口")
         self.btn_connect.setObjectName("primaryBtn")
         self.btn_connect.clicked.connect(self._toggle_serial_connect)
+
+        self.btn_quick_upgrade = QPushButton("串口升级")
+        self.btn_quick_upgrade.setToolTip("打开 USART1 高速串口升级（A5 5A · ~1 秒）")
+        self.btn_quick_upgrade.clicked.connect(self._open_serial_upgrade)
 
         self.btn_mock = QPushButton("通用模型演示（非实机）")
         self.btn_mock.setObjectName("successBtn")
@@ -143,14 +224,22 @@ class MainWindow(QMainWindow):
         top_bar.addWidget(QLabel("ID"))
         top_bar.addWidget(self.spin_device_id)
         top_bar.addWidget(self.btn_connect)
+        top_bar.addWidget(self.btn_quick_upgrade)
         top_bar.addWidget(self.btn_mock)
         top_bar.addStretch(1)
         top_bar.addWidget(self.btn_estop)
         main_layout.addWidget(top_frame)
+
+        info_banner = QFrame()
+        info_banner.setObjectName("InfoBanner")
+        ib_l = QHBoxLayout(info_banner)
+        ib_l.setContentsMargins(10, 4, 10, 4)
+        ib_l.setSpacing(6)
         self.lbl_data_source = QLabel(self.controller.data_origin_description)
         self.lbl_data_source.setWordWrap(True)
-        self.lbl_data_source.setStyleSheet("color: #FBBF24; padding: 3px;")
-        main_layout.addWidget(self.lbl_data_source)
+        self.lbl_data_source.setStyleSheet("color: #CBD5E1; font-size: 11px;")
+        ib_l.addWidget(self.lbl_data_source, 1)
+        main_layout.addWidget(info_banner)
 
         # --- 2. Collapsible RTT High-Speed 通道 Drawer (default collapsed) ---
         self._build_rtt_controls(main_layout)
@@ -263,6 +352,28 @@ class MainWindow(QMainWindow):
         self.btn_toggle_ctrl.toggled.connect(self.control_panel.setVisible)
 
         self.scope_widget = ScopeWidget(self.controller)
+        self.scope_widget.detach_toggled.connect(self._set_scope_detached)
+
+        self._scope_host = QWidget()
+        self._scope_host_layout = QVBoxLayout(self._scope_host)
+        self._scope_host_layout.setContentsMargins(0, 0, 0, 0)
+        self._scope_host_layout.setSpacing(0)
+        self._scope_host_layout.addWidget(self.scope_widget)
+
+        self._scope_placeholder = QFrame()
+        self._scope_placeholder.setObjectName("Card")
+        ph_l = QVBoxLayout(self._scope_placeholder)
+        ph_l.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ph_l.setSpacing(10)
+        ph_lbl = QLabel("示波器已在独立大窗口中运行（支持拖至副屏或最大化）")
+        ph_lbl.setStyleSheet("color: #94A3B8; font-size: 13px; font-weight: 600;")
+        ph_btn = QPushButton("⤡ 收回主窗口")
+        ph_btn.setObjectName("primaryBtn")
+        ph_btn.clicked.connect(lambda: self._set_scope_detached(False))
+        ph_l.addWidget(ph_lbl, 0, Qt.AlignmentFlag.AlignCenter)
+        ph_l.addWidget(ph_btn, 0, Qt.AlignmentFlag.AlignCenter)
+        self._scope_placeholder.setVisible(False)
+        self._scope_host_layout.addWidget(self._scope_placeholder)
 
         # Collapsible Logic 2 Right Drawer housing ParamPanel & TerminalPanel
         self._side_drawer = QFrame()
@@ -281,7 +392,7 @@ class MainWindow(QMainWindow):
         drawer_l.addWidget(self.right_tabs)
 
         splitter.addWidget(self.control_panel)
-        splitter.addWidget(self.scope_widget)
+        splitter.addWidget(self._scope_host)
         splitter.addWidget(self._side_drawer)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -326,10 +437,12 @@ class MainWindow(QMainWindow):
         )
         self.main_tabs.addTab(self.servo_test_panel, "伺服测试台")
 
-        # Tab 3: J-Link Production Programmer (untouched logic)
+        # Tab 3: Firmware Upgrade (USART1 Fast Boot) & J-Link Production Programmer
         self.programmer_panel = ProgrammerPanel(self.controller)
-        self.programmer_panel.identity_programmed.connect(self.spin_device_id.setValue)
-        self.main_tabs.addTab(self.programmer_panel, "J-Link 量产烧录")
+        self.programmer_panel.identity_programmed.connect(self.combo_device_id.setValue)
+        self.programmer_panel.serial_upgrade_finished.connect(self._on_serial_upgrade_finished)
+        self.main_tabs.addTab(self.programmer_panel, "固件升级与烧录")
+        self.main_tabs.currentChanged.connect(self._on_main_tab_changed)
 
         main_layout.addWidget(self.main_tabs, 1)
 
@@ -339,6 +452,82 @@ class MainWindow(QMainWindow):
         self.lbl_stats = QLabel("接收： 0 帧 | 发送： 0 帧 | 校验错误： 0 | 丢弃： 0 B")
         self.status_bar.addPermanentWidget(self.lbl_stats)
         self._sync_focus_selector()
+        self.control_panel.refresh_capabilities()
+
+    def _on_main_tab_changed(self, index: int) -> None:
+        if self.main_tabs.widget(index) is self.programmer_panel:
+            self._sync_upgrade_context()
+
+    def _sync_upgrade_context(self) -> None:
+        port_name = str(self.combo_port.currentData() or "")
+        baud = self.combo_baud.currentText().strip() or "921600"
+        self.programmer_panel.sync_bus_context(port_name, baud, self.controller.get_active_ids())
+
+    def _on_serial_upgrade_finished(self, port_name: str, baud: int, should_reconnect: bool) -> None:
+        if should_reconnect and port_name and self.controller.transport_mode == "disconnected":
+            QTimer.singleShot(350, lambda: self._reconnect_after_upgrade(port_name, baud))
+        self._sync_conn_buttons()
+
+    def _reconnect_after_upgrade(self, port_name: str, baud: int) -> None:
+        if self.programmer_panel.busy or self.controller.is_connected:
+            return
+        try:
+            self.controller.connect_serial(port_name, baud)
+            self._auto_scan_online_ids()
+        except Exception:
+            pass
+        self._sync_conn_buttons()
+
+    def _auto_scan_online_ids(self) -> None:
+        from servoscope.protocol.g491 import G491Protocol
+
+        if not isinstance(self.controller.protocol, G491Protocol):
+            return
+        candidates = list(dict.fromkeys([3, 7, 11, 15, 19, 99, self.combo_device_id.value()]))
+        try:
+            found = self.controller.scan_bus(candidates, timeout_s=0.035)
+        except Exception:
+            found = []
+        if found:
+            self.controller.set_active_ids(found)
+            self.combo_device_id.set_choices(found, current=found[0], online=True)
+            self._sync_focus_selector()
+            self._refresh_axis_widgets()
+            self._sync_upgrade_context()
+
+    def _open_serial_upgrade(self) -> None:
+        self.main_tabs.setCurrentWidget(self.programmer_panel)
+        self._sync_upgrade_context()
+        port_name = self.combo_port.currentData() or self.combo_port.currentText()
+        baud = self.combo_baud.currentText().strip() or "921600"
+        self.programmer_panel.focus_serial_upgrade(str(port_name), baud)
+
+    def _set_scope_detached(self, detached: bool) -> None:
+        if detached:
+            if self._detached_scope_win is not None:
+                self._detached_scope_win.raise_()
+                self._detached_scope_win.activateWindow()
+                return
+            self._scope_host_layout.removeWidget(self.scope_widget)
+            self._scope_placeholder.setVisible(True)
+            win = _DetachedScopeWindow(lambda: self._set_scope_detached(False))
+            win.setCentralWidget(self.scope_widget)
+            self.scope_widget.show()
+            self.scope_widget.set_detached_state(True)
+            self._detached_scope_win = win
+            win.show()
+        else:
+            win = self._detached_scope_win
+            if win is None:
+                return
+            self._detached_scope_win = None
+            win.takeCentralWidget()
+            self._scope_placeholder.setVisible(False)
+            self._scope_host_layout.insertWidget(0, self.scope_widget)
+            self.scope_widget.show()
+            self.scope_widget.set_detached_state(False)
+            win.close()
+            win.deleteLater()
 
     def _toggle_drawer(self, index: int, checked: bool) -> None:
         for i, btn in enumerate(self._rail_btns):
@@ -500,6 +689,8 @@ class MainWindow(QMainWindow):
 
     def _device_id_changed(self, value: int) -> None:
         self.controller.device_id = value
+        if hasattr(self, "combo_focus"):
+            self._sync_focus_selector()
         if hasattr(self, "param_panel"):
             self._refresh_axis_widgets()
 
@@ -514,6 +705,10 @@ class MainWindow(QMainWindow):
         index = self.combo_focus.findData(self.controller.focused_id)
         if self.combo_focus.currentIndex() != index:
             self.combo_focus.setCurrentIndex(index)
+        if self.combo_device_id.value() != self.controller.focused_id:
+            self.combo_device_id.blockSignals(True)
+            self.combo_device_id.setValue(self.controller.focused_id)
+            self.combo_device_id.blockSignals(False)
 
     def _focus_changed(self) -> None:
         device = self.combo_focus.currentData()
@@ -572,6 +767,7 @@ class MainWindow(QMainWindow):
         try:
             baud = int(self.combo_baud.currentText().strip())
             self.controller.connect_serial(str(port), baud)
+            self._auto_scan_online_ids()
         except Exception as exc:
             QMessageBox.critical(
                 self,
@@ -616,7 +812,8 @@ class MainWindow(QMainWindow):
         self._sync_rtt_controls()
         self.btn_mock.setText("停止模型演示" if mock else "通用模型演示（非实机）")
         self.control_panel.set_mock_mode_visible(mock)
-        self.spin_device_id.setEnabled(not conn)
+        # 连接后依然允许在顶部下拉/输入切换目标电机 ID
+        self.combo_device_id.setEnabled(not self.controller.is_rtt)
         self.control_panel.refresh_capabilities()
         self.scope_widget.refresh_capabilities()
         self.combo_proto.setEnabled(not conn)
@@ -794,6 +991,8 @@ class MainWindow(QMainWindow):
             )
             event.ignore()
             return
+        if self._detached_scope_win is not None:
+            self._set_scope_detached(False)
         self._ui_timer.stop()
         self._blink_timer.stop()
         self.servo_test_panel.runner.cancel()

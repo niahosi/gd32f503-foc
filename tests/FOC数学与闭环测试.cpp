@@ -1,5 +1,4 @@
-#include "foc.hpp"
-#include "motor_config.hpp"
+#include "motor_core.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
