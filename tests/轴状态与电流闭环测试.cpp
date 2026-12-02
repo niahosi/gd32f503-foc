@@ -172,7 +172,20 @@ void testFaults()
             error = Axis::Modulation;
             break;
         }
-        const auto out = item.currentTick(input);
+        Axis::ControlOutput out{};
+        if (error == Axis::Overcurrent)
+        {
+            /* 1.30 A ~ 1.45 A 需连续 3 拍（100 μs）才跳闸以抑制单拍毛刺。 */
+            check(item.currentTick(input).enable && item.runtime.error == 0,
+                  "单拍 1.31~1.40 A 毛刺不应误触发硬过流");
+            check(item.currentTick(input).enable && item.runtime.error == 0,
+                  "连续 2 拍 1.31~1.40 A 仍处于抗毛刺窗口内");
+            out = item.currentTick(input);
+        }
+        else
+        {
+            out = item.currentTick(input);
+        }
         check(!out.enable && !out.wake && !out.feed_guard && (item.runtime.error & error),
               "保护仍须撤销输出并锁存到 axis.runtime.error");
         check(item.runtime.power_state == Axis::PowerState::Fault &&
@@ -400,6 +413,76 @@ void testCurrentPlant(float target)
     check(item.encoder.calibration.status.state == RotorCalibration::State::Ready,
           "Flash 停机应保留电角偏置");
 }
+void testHardOvercurrentAntiGlitchAndAutoClear()
+{
+    Axis item;
+    ready(item);
+    auto input = inputReady();
+    input.now_ms = 1000U;
+    check(item.currentTick(input).enable, "初始应正常进入运行态");
+    input.outputs_active = true;
+
+    /* 1. 连续 2 拍 1.35 A 后恢复正常：去抖计数器清零，不跳闸。 */
+    item.current_sense.measurement.current_a[0] = 1.35f;
+    check(item.currentTick(input).enable && item.runtime.error == 0U, "第 1 拍 1.35 A 不应跳闸");
+    check(item.currentTick(input).enable && item.runtime.error == 0U, "第 2 拍 1.35 A 不应跳闸");
+    item.current_sense.measurement.current_a[0] = 0.2f;
+    check(item.currentTick(input).enable && item.runtime.error == 0U, "恢复正常电流后应清零去抖计数");
+
+    /* 2. 严重短路 > 1.45 A 单拍秒断，冷却 499 ms 仍保持 Fault，满 500 ms 自动清除。 */
+    item.current_sense.measurement.current_a[0] = 1.50f;
+    check(!item.currentTick(input).enable && item.runtime.error == Axis::Overcurrent &&
+              item.runtime.power_state == Axis::PowerState::Fault,
+          "超过 1.45 A 应单拍立即触发硬过流保护");
+    item.current_sense.measurement.current_a[0] = 0.0f;
+    input.outputs_active = false;
+    input.now_ms = 1499U;
+    item.currentTick(input);
+    check(item.runtime.power_state == Axis::PowerState::Fault, "冷却未满 500 ms 不得提前清除");
+    input.now_ms = 1500U;
+    item.currentTick(input);
+    check(item.runtime.error == 0U && item.runtime.power_state == Axis::PowerState::Off,
+          "偶发硬过流冷却满 500 ms 且硬件健康时应自动清除并回到 Off");
+
+    /* 3. 5 秒内累计第 2、3 次硬过流：第 3 次起永久锁死，满 1000 ms 也不自动清除。 */
+    for (int strike = 2; strike <= 3; ++strike)
+    {
+        item.current_sense.state = CurrentSense::State::Ready;
+        item.current_sense.measurement.current_valid = true;
+        item.current_sense.measurement.vbus_v = 12.0f;
+        item.runtime.power_state = Axis::PowerState::Ready;
+        item.command.mode = Axis::State::Current;
+        item.command.iq_tgt_a = 0.2f;
+        item.controlTick();
+        input.now_ms += 100U;
+        input.outputs_active = false;
+        check(item.currentTick(input).enable, "重入运行态应成功");
+        input.outputs_active = true;
+        item.current_sense.measurement.current_a[0] = 1.50f;
+        check(!item.currentTick(input).enable && item.runtime.error == Axis::Overcurrent,
+              "再次严重过流应跳闸");
+        item.current_sense.measurement.current_a[0] = 0.0f;
+        input.outputs_active = false;
+        input.now_ms += 600U;
+        item.currentTick(input);
+        if (strike == 2)
+        {
+            check(item.runtime.error == 0U && item.runtime.power_state == Axis::PowerState::Off,
+                  "第 2 次硬过流仍允许 500 ms 自动清除");
+        }
+        else
+        {
+            check(item.runtime.error == Axis::Overcurrent &&
+                      item.runtime.power_state == Axis::PowerState::Fault,
+                  "5 秒内连续 3 次硬过流必须永久锁死，禁止再自动清除");
+        }
+    }
+    item.command.mode = Axis::State::Off;
+    item.command.clear_errors = true;
+    item.currentTick(input);
+    check(item.runtime.error == 0U && item.runtime.power_state == Axis::PowerState::Off,
+          "手动清故障仍可解除 3 次锁死状态");
+}
 } // namespace
 int main()
 {
@@ -407,6 +490,7 @@ int main()
     testStartup(Axis::State::Calibrating);
     testStartup(Axis::State::Calibrating, true);
     testFaults();
+    testHardOvercurrentAntiGlitchAndAutoClear();
     testStopAndRecovery();
     testCalibrationDirections();
     testCurrentPlant(.2f);

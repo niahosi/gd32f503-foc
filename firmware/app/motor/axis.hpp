@@ -190,6 +190,11 @@ public:
     };
     static constexpr uint16_t max_curr_lim_ma = 1000U, default_oc_time_ms = 800U,
                               max_vel_lim_rad_s = 1800U;
+    static constexpr uint8_t phase_oc_glitch_ticks = 3U;      ///< 1.30 A 硬过流连续去抖拍数（30 kHz 下 100 μs）。
+    static constexpr float phase_instant_trip_a = 1.45f;      ///< 严重短路瞬时单拍跳闸阈值，单位 A。
+    static constexpr uint32_t hard_oc_auto_clear_ms = 500U;   ///< 偶发硬过流自动冷却清除时间，单位 ms。
+    static constexpr uint32_t hard_oc_strike_window_ms = 5000U; ///< 连续硬过流计数窗口，单位 ms。
+    static constexpr uint8_t hard_oc_max_strikes = 3U;        ///< 窗口内达到该次数后永久锁死，需手动清故障。
     struct Config
     {
         volatile float curr_lim_a{1.0f};
@@ -291,6 +296,9 @@ private:
     volatile bool reference_enabled_{};
     State last_mode_{State::Off};
     uint32_t power_started_ms_{}, guard_feed_count_{}, calibration_divider_{};
+    uint32_t hard_oc_trip_ms_{}, hard_oc_window_start_ms_{};
+    uint8_t phase_oc_ticks_{}, hard_oc_strikes_{};
+    bool hard_oc_latched_{};
     float velocity_ramp_ref_{};
 };
 extern Axis axis;

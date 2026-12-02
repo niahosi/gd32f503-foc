@@ -26,6 +26,9 @@ void Axis::initialize(uint16_t initial_count)
     published_iq_ = 0.0f;
     last_mode_ = State::Off;
     power_started_ms_ = guard_feed_count_ = calibration_divider_ = 0U;
+    hard_oc_trip_ms_ = hard_oc_window_start_ms_ = 0U;
+    phase_oc_ticks_ = hard_oc_strikes_ = 0U;
+    hard_oc_latched_ = false;
 }
 
 void Axis::stopControl()
@@ -450,11 +453,32 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
             runtime.error = runtime.pwm_error = 0U;
             runtime.oc_recovering = false;
             runtime.oc_ticks = 0U;
+            phase_oc_ticks_ = 0U;
+            hard_oc_strikes_ = 0U;
+            hard_oc_latched_ = false;
             return stop(false);
         }
     }
+    const auto& sample = current_sense.measurement;
+    const bool bus_ok = input.bus_fresh && std::isfinite(sample.vbus_v) &&
+                        sample.vbus_v >= motor_limits::bus_min_v &&
+                        sample.vbus_v <= motor_limits::bus_max_v;
     if (runtime.power_state == PowerState::Fault)
     {
+        /* 仅偶发相电流硬过流且硬件健康时，冷却 500 ms 后自动清除；5 秒内达 3 次则永久锁死保护硬件。 */
+        if (runtime.error == Overcurrent && !hard_oc_latched_ && !input.driver_fault && bus_ok &&
+            static_cast<uint32_t>(input.now_ms - hard_oc_trip_ms_) >= hard_oc_auto_clear_ms)
+        {
+            runtime.error = 0U;
+            runtime.oc_recovering = false;
+            runtime.oc_ticks = 0U;
+            phase_oc_ticks_ = 0U;
+            controller.reset();
+            trajectory_.invalidate();
+            pos_hold = {};
+            pos_filter = {};
+            return stop(false);
+        }
         return {};
     }
     const auto request = pending_command_;
@@ -462,6 +486,7 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
     const auto mode = command.mode;
     if (mode == State::Off || request == PowerCommand::Stop)
     {
+        phase_oc_ticks_ = 0U;
         if (runtime.power_state != PowerState::Off)
         {
             return stop(true);
@@ -470,10 +495,6 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
         runtime.drive = DriveMode::Off;
         return {};
     }
-    const auto& sample = current_sense.measurement;
-    const bool bus_ok = input.bus_fresh && std::isfinite(sample.vbus_v) &&
-                        sample.vbus_v >= motor_limits::bus_min_v &&
-                        sample.vbus_v <= motor_limits::bus_max_v;
     if (request == PowerCommand::CalibrateCurrent && runtime.power_state == PowerState::Off)
     {
         if (!input.hardware_ready)
@@ -591,15 +612,48 @@ Axis::ControlOutput Axis::currentTick(const CurrentInput& input)
             trip(Sample);
             return {};
         }
-        /* A/B 实测与重构 C 执行相电流限幅；末位实测 C 只观测，不做三相和判断。 */
+        /* A/B 实测与重构 C 执行相电流保护：>1.45 A 单拍秒断，>1.30 A 连续 3 拍（100 μs）跳闸抗毛刺。 */
         const float phases[] = {sample.current_a[0], sample.current_a[1],
                                 -sample.current_a[0] - sample.current_a[1]};
+        bool instant_overcurrent = false;
+        bool over_trip = false;
         for (float phase : phases)
         {
-            if (!std::isfinite(phase) || std::abs(phase) > motor_limits::phase_trip_a)
+            if (!std::isfinite(phase) || std::abs(phase) > phase_instant_trip_a)
             {
-                trip(Overcurrent);
-                return {};
+                instant_overcurrent = true;
+                break;
+            }
+            if (std::abs(phase) > motor_limits::phase_trip_a)
+            {
+                over_trip = true;
+            }
+        }
+        if (instant_overcurrent || (over_trip && ++phase_oc_ticks_ >= phase_oc_glitch_ticks))
+        {
+            phase_oc_ticks_ = 0U;
+            if (hard_oc_strikes_ == 0U ||
+                static_cast<uint32_t>(input.now_ms - hard_oc_window_start_ms_) >= hard_oc_strike_window_ms)
+            {
+                hard_oc_window_start_ms_ = input.now_ms;
+                hard_oc_strikes_ = 1U;
+            }
+            else if (hard_oc_strikes_ < hard_oc_max_strikes)
+            {
+                ++hard_oc_strikes_;
+            }
+            hard_oc_trip_ms_ = input.now_ms;
+            hard_oc_latched_ = hard_oc_strikes_ >= hard_oc_max_strikes;
+            trip(Overcurrent);
+            return {};
+        }
+        if (!over_trip)
+        {
+            phase_oc_ticks_ = 0U;
+            if (hard_oc_strikes_ > 0U && !hard_oc_latched_ &&
+                static_cast<uint32_t>(input.now_ms - hard_oc_window_start_ms_) >= hard_oc_strike_window_ms)
+            {
+                hard_oc_strikes_ = 0U;
             }
         }
         foc.maximum_duty = pwm_config::maximumDuty(config.adc_offset_ticks);
